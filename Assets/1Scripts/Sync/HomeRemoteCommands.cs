@@ -18,6 +18,7 @@ public static class HomeRemoteCommands
     {
         public long handledCaptureId = -1;
         public long handledSceneId = -1;
+        public long handledTestId = -1;
     }
 
     private static State state;
@@ -25,6 +26,9 @@ public static class HomeRemoteCommands
     // 指示をどこまで行ったかの説明(録画PCは制御PCへ送り、制御PCは自分の画面に出す)
     private static volatile string report = "";
     public static string Report => report;
+
+    // 指示とは別に、このPCで起きたことを制御PCへ伝える(試し撮りの結果など)
+    public static void SetReport(string text) => report = text ?? "";
 
     private static volatile bool capturing;
     public static bool Capturing => capturing;
@@ -40,7 +44,7 @@ public static class HomeRemoteCommands
         if (state == null)
         {
             HomeSessionData session = HomeSession.Current;
-            state = new State { handledCaptureId = session.captureRequestId, handledSceneId = session.sceneRequestId };
+            state = new State { handledCaptureId = session.captureRequestId, handledSceneId = session.sceneRequestId, handledTestId = session.testCommandId };
             HomeSyncPaths.WriteJson(HomeSyncPaths.CommandStatePath, state);
         }
 
@@ -64,6 +68,31 @@ public static class HomeRemoteCommands
     public static void MarkSceneHandled()
     {
         Load().handledSceneId = HomeSession.Current.sceneRequestId;
+        SaveState();
+    }
+
+    // ------------------------------------------------------------
+    // 試し撮りの開始・終了
+    // ------------------------------------------------------------
+
+    // まだ行っていない試し撮りの指示があれば、済んだことにしてその内容("start" / "stop")を返す
+    public static bool TakeTestCommand(out string command)
+    {
+        HomeSessionData session = HomeSession.Current;
+        command = session.testCommand ?? "";
+
+        if (session.testCommandId <= Load().handledTestId)
+            return false;
+
+        state.handledTestId = session.testCommandId;
+        SaveState();
+        return true;
+    }
+
+    // 試し撮りのシーンを開いたとき、それより前に出ていた指示は行わない
+    public static void SkipOldTestCommands()
+    {
+        Load().handledTestId = HomeSession.Current.testCommandId;
         SaveState();
     }
 

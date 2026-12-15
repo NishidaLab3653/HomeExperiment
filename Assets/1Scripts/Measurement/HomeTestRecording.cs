@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -70,12 +71,116 @@ public class HomeTestRecording : MonoBehaviour
     private string lastResult = "";
     private GUIStyle style;
 
+    // ------------------------------------------------------------
+    // シーンマネージャーの「試し撮り」(制御PCの Space で録画PCも開始・終了する。終わると映像を確認できる)
+    // ------------------------------------------------------------
+
+    // このプレイで試し撮りをしたか(シーンマネージャーの手順の ✓ に使う)
+    public static bool Tested { get; private set; }
+
+    private bool StepMode => HomeSceneFlow.IsTestRecording;
+    private bool IsControl => HomeSyncSettings.Current.role == HomeSyncRole.Control;
+
+    // 制御PC: 録画PCに開始を伝えてから、終了を伝えるまで(このPCにキネクトが無くても数える)
+    private bool remoteRunning;
+    private float remoteStartedAt;
+
+    // 撮った映像の確認
+    private readonly List<HomeMkvVideo> previews = new List<HomeMkvVideo>();
+    private string previewDir;
+    private string previewError = "";
+    private float previewTime;
+    private float previewStart;
+    private float previewEnd;
+    private bool previewPlaying;
+    private GUIStyle panelStyle;
+    private GUIStyle buttonStyle;
+
     private void Awake()
     {
         envSetup = FindObjectOfType<HomeEnvSetup>();
         rootDir = GetTempRoot();
         // 前のプレイで消せなかった試し撮りを消す
         DeleteTempFiles();
+
+        if (StepMode)
+        {
+            allowBeforeSave = true;
+            HomeRemoteCommands.SkipOldTestCommands();
+        }
+    }
+
+    // 制御PCの指示・メニューに戻るときに、試し撮りを終える
+    public void StopTest()
+    {
+        if (state != State.Idle)
+            EndTest();
+    }
+
+    private void UpdateStepMode()
+    {
+        if (IsControl)
+        {
+            bool running = state != State.Idle || remoteRunning;
+
+            if (Input.GetKeyDown(toggleKey))
+            {
+                if (!running)
+                    StartEverywhere();
+                else
+                    StopEverywhere();
+            }
+            else if (remoteRunning && state == State.Idle && testDurationSec > 0f &&
+                     Time.realtimeSinceStartup - remoteStartedAt >= testDurationSec + warmupSec + 1f)
+            {
+                // このPCにキネクトが無い・先に終わったときも、録画PCに終了を伝える
+                StopEverywhere();
+            }
+
+            return;
+        }
+
+        // 録画PC: 制御PCの指示に従う
+        if (HomeRemoteCommands.TakeTestCommand(out string command))
+        {
+            if (command == "start" && state == State.Idle)
+                BeginTest();
+            else if (command == "stop")
+                StopTest();
+        }
+    }
+
+    private void StartEverywhere()
+    {
+        remoteRunning = true;
+        remoteStartedAt = Time.realtimeSinceStartup;
+        HomeSession.RequestTest("start", HomeSyncSettings.Current.DisplayName);
+
+        if (HasActiveKinects())
+            BeginTest();
+        else
+            lastResult = "録画PCで試し撮りしています… もう一度 Space で終了";
+    }
+
+    private void StopEverywhere()
+    {
+        remoteRunning = false;
+        HomeSession.RequestTest("stop", HomeSyncSettings.Current.DisplayName);
+        StopTest();
+
+        if (!HasActiveKinects())
+            lastResult = "録画PCの試し撮りを終えました(結果は下の一覧)";
+    }
+
+    private static bool HasActiveKinects()
+    {
+        foreach (HomeKinect kinect in FindObjectsOfType<HomeKinect>())
+        {
+            if (kinect.isActiveAndEnabled)
+                return true;
+        }
+
+        return false;
     }
 
     private void Update()
@@ -83,6 +188,26 @@ public class HomeTestRecording : MonoBehaviour
         // 「部屋と物体の配置」として開いているときは試し撮りしない(Space は部屋の保存し直しに使う)
         if (HomeSceneFlow.IsRoomPlacement)
             return;
+
+        UpdatePreview();
+
+        if (StepMode)
+        {
+            UpdateStepMode();
+
+            if (state == State.Opening)
+                UpdateOpening();
+            else if (state == State.Recording && testDurationSec > 0f &&
+                     HomeSkeletonRecorder.ClockSeconds - recordStartClock >= testDurationSec)
+            {
+                if (IsControl)
+                    StopEverywhere();
+                else
+                    EndTest();
+            }
+
+            return;
+        }
 
         bool ready = allowBeforeSave || envSetup == null || envSetup.HasSaved;
 
@@ -110,6 +235,8 @@ public class HomeTestRecording : MonoBehaviour
     // ------------------------------------------------------------
     private void BeginTest()
     {
+        // 前の試し撮りの映像は、ここで閉じて消す
+        ClosePreview();
         units.Clear();
 
         foreach (HomeKinect kinect in FindObjectsOfType<HomeKinect>())
@@ -254,8 +381,182 @@ public class HomeTestRecording : MonoBehaviour
         else
             Debug.LogWarning($"[HomeTestRecording] {lastResult}");
 
+        Tested = true;
+        HomeRemoteCommands.SetReport($"試し撮り {System.DateTime.Now:HH:mm:ss}: " +
+                                     (allOk ? "OK(抜けなし)" : "PC の処理が追いついていません(そのPCの画面で詳細を確認)"));
+
+        List<string> recorded = new List<string>();
+
+        foreach (Unit unit in units)
+        {
+            if (unit.began && unit.recorder != null)
+                recorded.Add(unit.kinect.KinectId);
+        }
+
         ReleaseRecorders();
         state = State.Idle;
+
+        // 記録したキネクトを閉じて MKV が書き終わってから、映像を開く
+        if (StepMode && recorded.Count > 0)
+            StartCoroutine(OpenPreviewLater(testDir, recorded));
+    }
+
+    // ------------------------------------------------------------
+    // 撮った映像の確認(確認が終わったら消す)
+    // ------------------------------------------------------------
+
+    private IEnumerator OpenPreviewLater(string dir, List<string> kinectIds)
+    {
+        previewError = "";
+
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            yield return new WaitForSecondsRealtime(0.5f);
+
+            List<HomeMkvVideo> opened = new List<HomeMkvVideo>();
+            string error = "";
+
+            foreach (string id in kinectIds)
+            {
+                HomeMkvVideo video = HomeMkvVideo.Open(dir, id, out string e);
+
+                if (video != null)
+                    opened.Add(video);
+                else
+                    error = e;
+            }
+
+            if (opened.Count == kinectIds.Count || attempt == 9)
+            {
+                previews.AddRange(opened);
+                previewDir = dir;
+                previewError = error;
+
+                if (previews.Count > 0)
+                {
+                    previewStart = float.MaxValue;
+                    previewEnd = float.MinValue;
+
+                    foreach (HomeMkvVideo video in previews)
+                    {
+                        previewStart = Mathf.Min(previewStart, video.FirstTime);
+                        previewEnd = Mathf.Max(previewEnd, video.LastTime);
+                    }
+
+                    previewTime = previewStart;
+                    previewPlaying = true;
+                }
+
+                yield break;
+            }
+
+            foreach (HomeMkvVideo video in opened)
+                video.Dispose();
+        }
+    }
+
+    private void UpdatePreview()
+    {
+        if (previews.Count == 0)
+            return;
+
+        if (previewPlaying)
+        {
+            previewTime += Time.unscaledDeltaTime;
+
+            if (previewTime > previewEnd)
+            {
+                previewTime = previewEnd;
+                previewPlaying = false;
+            }
+        }
+
+        foreach (HomeMkvVideo video in previews)
+        {
+            video.Request(previewTime);
+            video.UpdateTexture();
+        }
+    }
+
+    // 映像を閉じて、その試し撮りのファイルを消す
+    private void ClosePreview()
+    {
+        foreach (HomeMkvVideo video in previews)
+            video.Dispose();
+
+        previews.Clear();
+        previewPlaying = false;
+
+        if (!string.IsNullOrEmpty(previewDir) && Directory.Exists(previewDir))
+        {
+            try
+            {
+                Directory.Delete(previewDir, true);
+                Debug.Log($"[HomeTestRecording] 試し撮りの映像を消しました: {previewDir}");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[HomeTestRecording] 試し撮りの映像を消せませんでした(シーンを出るときにもう一度消します): {previewDir}\n{e.Message}");
+            }
+        }
+
+        previewDir = null;
+    }
+
+    private void DrawPreview()
+    {
+        if (previews.Count == 0)
+        {
+            if (!string.IsNullOrEmpty(previewError))
+                GUI.Label(new Rect(10, 10, 700, 24), $"映像を開けませんでした: {previewError}");
+
+            return;
+        }
+
+        if (panelStyle == null)
+        {
+            panelStyle = new GUIStyle(GUI.skin.box);
+            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 16 };
+        }
+
+        float margin = 10f;
+        float panelWidth = Mathf.Min(Screen.width - 420f, 1100f);
+        float tileWidth = (panelWidth - margin * (previews.Count + 1)) / previews.Count;
+        float tileHeight = tileWidth * 9f / 16f;
+        Rect panel = new Rect(margin, margin, panelWidth, tileHeight + 90f);
+        GUI.Box(panel, "", panelStyle);
+
+        for (int i = 0; i < previews.Count; i++)
+        {
+            Rect tile = new Rect(panel.x + margin + i * (tileWidth + margin), panel.y + margin, tileWidth, tileHeight);
+            GUI.DrawTexture(tile, previews[i].Texture, ScaleMode.ScaleToFit);
+            GUI.Label(new Rect(tile.x + 4, tile.y + 2, 200, 22), $"Kinect {previews[i].KinectId}");
+        }
+
+        float y = panel.y + tileHeight + margin * 2;
+
+        if (GUI.Button(new Rect(panel.x + margin, y, 110, 30), previewPlaying ? "一時停止" : "再生", buttonStyle))
+        {
+            if (!previewPlaying && previewTime >= previewEnd)
+                previewTime = previewStart;
+
+            previewPlaying = !previewPlaying;
+        }
+
+        float sliderX = panel.x + margin * 2 + 110;
+        float sliderWidth = panelWidth - 110 - 180 - margin * 4;
+        float picked = GUI.HorizontalSlider(new Rect(sliderX, y + 10, sliderWidth, 20), previewTime, previewStart, previewEnd);
+
+        if (!Mathf.Approximately(picked, previewTime))
+        {
+            previewTime = picked;
+            previewPlaying = false;
+        }
+
+        GUI.Label(new Rect(sliderX, y + 30, 200, 22), $"{previewTime - previewStart:F1} / {previewEnd - previewStart:F1} 秒");
+
+        if (GUI.Button(new Rect(panel.xMax - 180 - margin, y, 180, 30), "閉じて映像を消す", buttonStyle))
+            ClosePreview();
     }
 
     // 抜けたフレームを数え、1か所ごとに PC 側かキネクト側かを判定する。
@@ -374,6 +675,9 @@ public class HomeTestRecording : MonoBehaviour
 
     private void OnDestroy()
     {
+        // 映像を開いたままだとファイルを消せないので、先に閉じる
+        ClosePreview();
+
         // シーンの終了時: 記録中なら MKV を閉じてから(書き込み中のファイルは消せない)、試し撮りのファイルを全部消す
         foreach (Unit unit in units)
         {
@@ -428,6 +732,13 @@ public class HomeTestRecording : MonoBehaviour
         if (style == null)
             style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = 14, wordWrap = true };
 
+        if (StepMode)
+        {
+            DrawPreview();
+            DrawStepStatus();
+            return;
+        }
+
         string text;
 
         if (envSetup != null && !envSetup.HasSaved && !allowBeforeSave)
@@ -465,6 +776,54 @@ public class HomeTestRecording : MonoBehaviour
         }
 
         GUIContent content = new GUIContent(text);
+        float width = 640f;
+        float height = style.CalcHeight(content, width) + 8f;
+        GUI.Box(new Rect(10, Screen.height - height - 10, width, height), content, style);
+    }
+
+    // シーンマネージャーの「試し撮り」の状態(左下)。制御PCでは録画PCの結果も出す
+    private void DrawStepStatus()
+    {
+        StringBuilder text = new StringBuilder();
+
+        if (state == State.Opening)
+        {
+            text.Append("[試し撮り] キネクトを準備中…");
+        }
+        else if (state == State.Recording)
+        {
+            double elapsed = HomeSkeletonRecorder.ClockSeconds - recordStartClock;
+            int expected = (int)(elapsed * FpsValue(cameraFps));
+            text.Append($"[試し撮り] 記録中 {elapsed:F1} 秒" + (testDurationSec > 0f ? $" / {testDurationSec:F0} 秒" : "") + $"  ({toggleKey} で終了)");
+
+            foreach (Unit unit in units)
+            {
+                if (unit.recorder != null)
+                    text.Append($"\n  Kinect{unit.kinect.KinectId}: {unit.recorder.RawFrameCount} / 約 {expected} frames");
+            }
+        }
+        else if (IsControl)
+        {
+            text.Append(remoteRunning ? $"[試し撮り] 録画PCで撮影中… {toggleKey} で終了" : $"[試し撮り] {toggleKey} で開始(全PC)");
+        }
+        else
+        {
+            text.Append("[試し撮り] 制御PCの指示を待っています");
+        }
+
+        if (!string.IsNullOrEmpty(lastResult) && state == State.Idle)
+            text.Append("\n").Append(lastResult);
+
+        if (IsControl)
+        {
+            foreach (HomeSyncStatus.ClientInfo client in HomeSyncStatus.Clients)
+            {
+                if (client.IsAlive && !string.IsNullOrEmpty(client.report))
+                    text.Append($"\n{client.name}: {client.report}");
+            }
+        }
+
+        GUIContent content = new GUIContent(text.ToString());
         float width = 640f;
         float height = style.CalcHeight(content, width) + 8f;
         GUI.Box(new Rect(10, Screen.height - height - 10, width, height), content, style);

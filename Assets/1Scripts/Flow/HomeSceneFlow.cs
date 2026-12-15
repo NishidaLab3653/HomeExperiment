@@ -33,7 +33,13 @@ public static class HomeSceneFlow
         "各キネクトの点群が表示されるまで待つ(基準キネクトは保存済みの点群を使うこともある)",
         "点群が部屋に重なるよう、画面のボタンで位置合わせ(ICP)する",
         "合ったら Space キーで保存する(このPCのキネクトの位置・点群。部屋と物体は保存しない)",
-        "続けて Space キーで試し撮り → もう一度 Space で終了し、フレームの抜けを確かめる(任意)",
+        "終わったら「メニューに戻る」");
+
+    // 試し撮り: シーン0で、本番と同じ設定でキネクトを動かしてフレームの抜けを確かめる。撮った映像は確認後に消す
+    public static readonly SceneInfo TestRecording = new SceneInfo(SetupScene, "試し撮り",
+        "Space で開始、もう一度 Space で終了(制御PCで押すと録画PCも同じように動く)",
+        "終わると結果と映像が出る(映像はそのPCで撮った分だけ)",
+        "撮った映像は保存しない(次の試し撮り・メニューに戻るときに消す)",
         "終わったら「メニューに戻る」");
 
     // 制御PCのキャリブレーション。各PCが撮って送ってきた点群を、このPCでまとめて位置合わせする(キネクトは開かない)
@@ -84,6 +90,9 @@ public static class HomeSceneFlow
     // (キネクトのデバイスは開かない)
     public static bool IsRemoteCalibration => Active == CalibrationRemote;
 
+    // シーンマネージャーから「試し撮り」として開いているか
+    public static bool IsTestRecording => Active == TestRecording;
+
     // シーンマネージャーのシーンを表示しているか
     public static bool IsManagerSceneActive => SceneManager.GetActiveScene().path == ManagerScene;
 
@@ -94,10 +103,16 @@ public static class HomeSceneFlow
     public const string RemoteMenu = "Menu";
     public const string RemoteRecording = "Recording";
     public const string RemoteRecordingMulti = "RecordingMulti";
+    public const string RemoteTest = "Test";
 
     public static SceneInfo FromRemoteName(string name) =>
         name == RemoteRecording ? Recording :
-        name == RemoteRecordingMulti ? RecordingMulti : null;
+        name == RemoteRecordingMulti ? RecordingMulti :
+        name == RemoteTest ? TestRecording : null;
+
+    private static string RemoteName(SceneInfo scene) =>
+        scene == RecordingMulti ? RemoteRecordingMulti :
+        scene == TestRecording ? RemoteTest : RemoteRecording;
 
     // 制御PCで記録のシーンを開き、録画PCにも同じシーンを開かせる。
     // 制御PCにキネクトが無いときは、制御PCは開かずに指示だけ出す
@@ -106,7 +121,7 @@ public static class HomeSceneFlow
         HomeSyncSettings settings = HomeSyncSettings.Current;
 
         if (settings.role == HomeSyncRole.Control)
-            HomeSession.RequestScene(scene == RecordingMulti ? RemoteRecordingMulti : RemoteRecording, settings.DisplayName);
+            HomeSession.RequestScene(RemoteName(scene), settings.DisplayName);
 
         if (loadHere)
             Load(scene);
@@ -124,7 +139,7 @@ public static class HomeSceneFlow
         // 制御PCが記録のシーンから戻るときは、録画PCも戻す
         HomeSyncSettings settings = HomeSyncSettings.Current;
 
-        if (settings.role == HomeSyncRole.Control && (Active == Recording || Active == RecordingMulti))
+        if (settings.role == HomeSyncRole.Control && (Active == Recording || Active == RecordingMulti || Active == TestRecording))
             HomeSession.RequestScene(RemoteMenu, settings.DisplayName);
 
         Active = null;
@@ -273,8 +288,26 @@ public class HomeRemoteSceneFollower : MonoBehaviour
         nextCheck = Time.unscaledTime + 0.5f;
 
         if (HomeSyncSettings.Current.role != HomeSyncRole.Recorder ||
-            !HomeRemoteCommands.HasPendingScene(out string scene) ||
-            HomeSceneFlowOverlay.BusyReason() != null)
+            !HomeRemoteCommands.HasPendingScene(out string scene))
+            return;
+
+        // 制御PCがメニューに戻ったら、このPCの記録・試し撮りも終える(同期ケーブル・ネットワークの合図が届かなかったときの予備)
+        if (scene == HomeSceneFlow.RemoteMenu)
+        {
+            foreach (HomeSkeletonRecordingController controller in FindObjectsOfType<HomeSkeletonRecordingController>())
+            {
+                if (controller.IsRecording)
+                {
+                    Debug.Log("[HomeRemoteSceneFollower] 制御PCがメニューに戻ったので、記録を終了して保存します。");
+                    controller.StopAndSave();
+                }
+            }
+
+            foreach (HomeTestRecording test in FindObjectsOfType<HomeTestRecording>())
+                test.StopTest();
+        }
+
+        if (HomeSceneFlowOverlay.BusyReason() != null)
             return;
 
         HomeRemoteCommands.MarkSceneHandled();

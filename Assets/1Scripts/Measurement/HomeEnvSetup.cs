@@ -114,6 +114,16 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
             return;
         }
 
+        // 試し撮り: このPCのキネクトは HomeTestRecording が開くので、点群は撮らない。Space は試し撮りに使う
+        if (HomeSceneFlow.IsTestRecording)
+        {
+            foreach (KinectPointCloudOnce live in FindObjectsOfType<KinectPointCloudOnce>(true))
+                live.enabled = false;
+
+            SaveKeyEnabled = false;
+            return;
+        }
+
         PrepareSavedReferencePointCloud();
 
         // 保存済みの点群を使う基準キネクトはデバイスを開かないので重なりの確認から外す
@@ -222,6 +232,9 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
             ShowRemotePointClouds();
             return;
         }
+
+        if (HomeSceneFlow.IsTestRecording)
+            return;
 
         if (savedReferenceKinect != null)
             ShowSavedReferencePointCloud(savedReferenceKinect);

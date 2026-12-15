@@ -7,10 +7,11 @@ using UnityEngine;
 // 最初に、このPCを「制御PC」か「録画PC」にして名前を決める。
 //   制御PC … 上のタブを左から順に進める。全PCの設定はここで行う
 //     1. 実験        … 新しく作る / 既存の実験を選ぶ
-//     2. キネクト    … Kinect A〜D を、どのPCのどのキネクト本体で使うか決める(変えるとすぐ全PCに配る)
-//     3. 位置合わせ  … 「点群を撮る」で全PCのキネクトの点群を集め、このPCでまとめて位置を合わせる
-//     4. 部屋        … 点群に合わせて部屋と物体を置く
-//     5. 記録        … 実験対象者を決めて、全PCで記録のシーンを開く
+//     2. 部屋        … 部屋と物体を置く(点群があれば、それに合わせる)
+//     3. キネクト    … Kinect A〜D を、どのPCのどのキネクト本体で使うか決める(変えるとすぐ全PCに配る)
+//     4. 位置合わせ  … 「点群を撮る」で全PCのキネクトの点群を集め、このPCでまとめて位置を合わせる
+//     5. 試し撮り    … 全PCで試し撮りして、フレームの抜けと映像を確かめる(映像は確認後に消す)
+//     6. 記録        … 実験対象者を決めて、全PCで記録のシーンを開く
 //   録画PC … 待機の画面だけ。制御PCの指示で点群を撮り、記録のシーンへ移る
 //
 // 設定は PC ごとのファイル(UserSettings/)に保存する。メニューの HomeExperiment > シーンマネージャーで始める(Ctrl+Shift+H)で開く。
@@ -25,11 +26,12 @@ public class HomeSceneManagerUI : MonoBehaviour
         Room,
         Recording,
         Analysis,
-        Standby
+        Standby,
+        Test
     }
 
-    private static readonly Page[] ControlSteps = { Page.Experiment, Page.Kinects, Page.Calibration, Page.Room, Page.Recording };
-    private static readonly string[] ControlStepNames = { "実験", "キネクト", "位置合わせ", "部屋", "記録" };
+    private static readonly Page[] ControlSteps = { Page.Experiment, Page.Room, Page.Kinects, Page.Calibration, Page.Test, Page.Recording };
+    private static readonly string[] ControlStepNames = { "実験", "部屋", "キネクト", "位置合わせ", "試し撮り", "記録" };
 
     private static readonly HomeKinectDeviceIndex.SyncMode[] SyncModes =
     {
@@ -72,8 +74,9 @@ public class HomeSceneManagerUI : MonoBehaviour
     private string dataRootInput;
     private bool showAdvanced;
 
-    // 記録
-    private string subjectInput;
+    // 記録(実験対象者は毎回入れ直す。前の人の名前のまま撮らないため)
+    private string subjectInput = "";
+    private bool confirmOverwrite;
 
     // キネクト
     private string detectError;
@@ -109,7 +112,6 @@ public class HomeSceneManagerUI : MonoBehaviour
     {
         HomeSyncSettings settings = HomeSyncSettings.Current;
         LoadRoleInputs(settings);
-        subjectInput = HomeSession.Current.subjectName;
         RefreshExperiments();
 
         page = settings.role == HomeSyncRole.Control ? FirstUnfinishedStep()
@@ -369,6 +371,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             case Page.Recording: DrawRecording(); break;
             case Page.Analysis: DrawAnalysis(); break;
             case Page.Standby: DrawStandby(); break;
+            case Page.Test: DrawTest(); break;
         }
 
         if (page != Page.Role && page != Page.Standby)
@@ -444,7 +447,8 @@ public class HomeSceneManagerUI : MonoBehaviour
             case Page.Kinects: return HasExperiment && HomeSession.Current.HasKinectAssignments;
             case Page.Calibration: return HasExperiment && HomeSession.Current.HasKinectAssignments && MissingPoses().Count == 0;
             case Page.Room: return experiment != null && experiment.roomObjectCount > 0;
-            case Page.Recording: return HomeExperimentPaths.IsValidFolderName(HomeSession.Current.subjectName, out _);
+            case Page.Test: return HomeTestRecording.Tested;
+            case Page.Recording: return false;
             default: return false;
         }
     }
@@ -688,7 +692,7 @@ public class HomeSceneManagerUI : MonoBehaviour
                 if (!selected)
                     SelectExperiment(experiment.name);
 
-                Go(Page.Kinects);
+                Go(Page.Room);
             }
         }
     }
@@ -741,7 +745,7 @@ public class HomeSceneManagerUI : MonoBehaviour
                 SelectExperiment(created);
                 newExperimentName = "";
                 creatingExperiment = false;
-                Go(Page.Kinects);
+                Go(Page.Room);
             }
             else
             {
@@ -1094,7 +1098,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         if (!referenceReady)
             Hint($"基準の Kinect {settings.referenceKinectId} の点群がまだありません。");
 
-        NextButton(Page.Room);
+        NextButton(Page.Test);
     }
 
     // ------------------------------------------------------------
@@ -1118,13 +1122,24 @@ public class HomeSceneManagerUI : MonoBehaviour
             : "まだ置いていません", textStyle);
         GUILayout.EndVertical();
 
-        Hint("点群に合わせて部屋と物体を動かし、Space で保存(全PCに配られる)。");
+        Hint("部屋と物体を動かし、Space で保存(全PCに配られる)。");
         GUILayout.Space(8);
 
         if (BigButton("配置を始める"))
             HomeSceneFlow.Load(HomeSceneFlow.RoomPlacement);
 
-        NextButton(Page.Recording);
+        bool anyCloud = false;
+
+        if (experiment != null)
+        {
+            foreach (HomeExperimentCatalog.KinectEnv env in experiment.kinects.Values)
+                anyCloud |= env.hasPointCloud;
+        }
+
+        if (!anyCloud)
+            Hint("点群がまだないので、部屋は見た目で置きます。位置合わせのあとに、点群に合わせて置き直せます。");
+
+        NextButton(Page.Kinects);
     }
 
     // ------------------------------------------------------------
@@ -1144,19 +1159,27 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         GUILayout.Label("実験対象者", textStyle);
-        subjectInput = GUILayout.TextField(subjectInput ?? "", fieldStyle);
+        string typed = GUILayout.TextField(subjectInput ?? "", fieldStyle);
+
+        if (typed != subjectInput)
+        {
+            subjectInput = typed;
+            confirmOverwrite = false;
+        }
 
         string[] existing = HomeExperimentPaths.GetChildDirectoryNames(
             HomeExperimentPaths.GetSkeletonRootDirectory(settings.dataRootDirectory, session.experimentName));
 
         if (existing.Length > 0)
         {
+            Hint("これまでに記録した人(押すと入ります)");
             int chosen = Choice(Array.IndexOf(existing, subjectInput), existing, 4);
 
             if (chosen >= 0 && existing[chosen] != subjectInput)
+            {
                 subjectInput = existing[chosen];
-
-            Hint("同じ人で撮り直すと、前のデータは名前を変えて残ります");
+                confirmOverwrite = false;
+            }
         }
 
         bool subjectValid = HomeExperimentPaths.IsValidFolderName(subjectInput, out string subjectError);
@@ -1192,17 +1215,39 @@ public class HomeSceneManagerUI : MonoBehaviour
         bool multi = recorderPcs.Count > 0;
 
         GUILayout.Space(8);
+        bool exists = subjectValid && Array.IndexOf(existing, subjectInput.Trim()) >= 0;
 
-        if (BigButton("● 記録のシーンを開く(全PC)", subjectValid && assigned.Count > 0))
+        if (confirmOverwrite)
         {
-            if (subjectInput != session.subjectName)
-                HomeSession.Publish(session.experimentName, subjectInput, settings.DisplayName);
+            // 同じ実験対象者のデータがあるときは、確かめてから記録に移る
+            GUILayout.BeginVertical(panelStyle);
+            GUILayout.Label(Colored($"「{subjectInput}」のデータはすでにあります。上書きして記録しますか?", Warn), headStyle);
+            Hint("前のデータは消さずに「old_日時」の名前で残します。");
 
-            HomeSceneFlow.LoadEverywhere(multi ? HomeSceneFlow.RecordingMulti : HomeSceneFlow.Recording, here);
+            using (new GUILayout.HorizontalScope())
+            {
+                if (Button("上書きして記録する", Warn, bigButtonStyle))
+                {
+                    confirmOverwrite = false;
+                    StartRecordingEverywhere(multi, here);
+                }
 
-            if (!here)
-                Notify("録画PCで記録のシーンを開きました");
+                if (Button("やめる", Panel, bigButtonStyle, GUILayout.Width(200)))
+                    confirmOverwrite = false;
+            }
+
+            GUILayout.EndVertical();
         }
+        else if (BigButton("● 記録のシーンを開く(全PC)", subjectValid && assigned.Count > 0))
+        {
+            if (exists)
+                confirmOverwrite = true;
+            else
+                StartRecordingEverywhere(multi, here);
+        }
+
+        if (string.IsNullOrWhiteSpace(subjectInput))
+            Hint("実験対象者の名前を入れてください。");
 
         if (multi && master != null)
             Hint($"記録の開始・終了は、Master(Kinect {master.kinectId} / {master.pcName})のPCで Space。");
@@ -1211,6 +1256,73 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         if (!here && SmallButton("録画PCを待機に戻す", GUILayout.Width(220)))
             HomeSession.RequestScene(HomeSceneFlow.RemoteMenu, settings.DisplayName);
+    }
+
+    private void StartRecordingEverywhere(bool multi, bool here)
+    {
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+        HomeSessionData session = HomeSession.Current;
+        string subject = subjectInput.Trim();
+
+        if (subject != session.subjectName)
+            HomeSession.Publish(session.experimentName, subject, settings.DisplayName);
+
+        HomeSceneFlow.LoadEverywhere(multi ? HomeSceneFlow.RecordingMulti : HomeSceneFlow.Recording, here);
+
+        if (!here)
+            Notify("録画PCで記録のシーンを開きました");
+    }
+
+    // ------------------------------------------------------------
+    // 5. 試し撮り
+    // ------------------------------------------------------------
+
+    private void DrawTest()
+    {
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+        List<HomeKinectAssignment> assigned = AssignedKinects();
+
+        if (!HasExperiment || assigned.Count == 0)
+        {
+            GUILayout.Label("先にキネクトを割り当ててください。", textStyle);
+            NextButton(Page.Kinects);
+            return;
+        }
+
+        GUILayout.BeginVertical(panelStyle);
+        GUILayout.Label("本番と同じ設定で全PCのキネクトを動かし、フレームの抜けと映像を確かめます。", textStyle);
+        Hint("試し撮りのシーンで Space を押すと全PCで開始、もう一度押すと終了。");
+        Hint("終わると、そのPCで撮った映像が出ます。確認したら「閉じて映像を消す」(メニューに戻っても消えます)。");
+        GUILayout.EndVertical();
+
+        // 前回の結果
+        bool anyResult = false;
+
+        if (!string.IsNullOrEmpty(HomeRemoteCommands.Report) && HomeRemoteCommands.Report.StartsWith("試し撮り"))
+        {
+            Hint($"{settings.DisplayName}: {HomeRemoteCommands.Report}");
+            anyResult = true;
+        }
+
+        foreach (HomeSyncStatus.ClientInfo client in HomeSyncStatus.Clients)
+        {
+            if (!string.IsNullOrEmpty(client.report) && client.report.StartsWith("試し撮り"))
+            {
+                Hint($"{client.name}: {client.report}");
+                anyResult = true;
+            }
+        }
+
+        if (!anyResult)
+            Hint("まだ試し撮りしていません。");
+
+        GUILayout.Space(8);
+
+        if (BigButton("試し撮りのシーンを開く(全PC)"))
+            HomeSceneFlow.LoadEverywhere(HomeSceneFlow.TestRecording, true);
+
+        Hint("録画PCは待機の画面にしておいてください。");
+        NextButton(Page.Recording);
     }
 
     // ------------------------------------------------------------

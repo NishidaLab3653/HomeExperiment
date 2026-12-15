@@ -26,6 +26,9 @@ using UnityEngine;
 //       ・記録の0秒(骨格・MKV の recordingTimeSec)は、各キネクトの「カメラが動き出して最初に届いたフレーム」にする。
 //         Master が動き出した同じ瞬間なので、全マシンの骨格・映像の0秒がそろう
 //         (Master のキネクトは最初の数フレームを渡さないので、Master の時刻には Master Stream Start Offset Sec を足して保存する)
+//       ・終了は、上のフレームが止まるのを待つほかに、Master のマシンからネットワーク(UDP)でも伝える。
+//         届けば Follower はすぐ終了する(届かなければ今までどおり Sync Cable Stop Timeout 秒後に終了)。
+//         送り先は各ネットワークのブロードキャストと、シーンマネージャーで制御PCにつながっている録画PCのアドレス
 //   - Network: UDPブロードキャストで開始/終了の信号を送る(同じLAN内・ファイアウォールでUDPを許可しておく)。
 //
 // 使い方:
@@ -187,8 +190,8 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
 
     private void Start()
     {
-        if (trigger == Trigger.Network)
-            StartNetwork();
+        // Sync Cable でも、終了の合図を早く伝えるためにネットワークを使う
+        StartNetwork();
     }
 
     private void StartNetwork()
@@ -228,9 +231,9 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
 
     private void Update()
     {
-        if (trigger == Trigger.Network)
-            ReceiveCommands();
-        else if (!isMaster)
+        ReceiveCommands();
+
+        if (trigger == Trigger.SyncCable && !isMaster)
             WatchSyncCableFrames();
     }
 
@@ -326,9 +329,13 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
                 recorder.StopCameras();
         }
 
+        // 終了はネットワークでもすぐ伝える(フレームが止まるのを待たずに終われるように)
+        if (!recording)
+            StartCoroutine(BroadcastRepeatedly(StopCommand));
+
         SetStatus(recording
             ? "Master のキネクトを動かしました(同期ケーブルで他のマシンの記録が始まります)"
-            : "Master のキネクトを止めました(他のマシンは数秒後に記録を終了します)");
+            : "Master のキネクトを止め、他のマシンに終了を伝えました");
     }
 
     private IEnumerator BroadcastRepeatedly(string command)
@@ -351,7 +358,8 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
         if (sender == null)
             return;
 
-        foreach (IPAddress target in targets ?? (targets = GetSendTargets()))
+        // 録画PCのつながり具合が変わっていることがあるので、送るたびに送り先を作り直す
+        foreach (IPAddress target in targets = GetSendTargets())
         {
             try
             {
@@ -400,6 +408,17 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
             Debug.LogWarning($"[HomeMultiMachineRecordingSync] ネットワークの一覧を取得できませんでした(255.255.255.255 にだけ送ります)。\n{e.Message}");
         }
 
+        // シーンマネージャーで制御PCにつながっている録画PC(ブロードキャストが届かない Wi-Fi でも届くように直接送る)
+        foreach (HomeSyncStatus.ClientInfo client in HomeSyncStatus.Clients)
+        {
+            if (IPAddress.TryParse(client.address ?? "", out IPAddress clientAddress))
+                AddUnique(result, clientAddress);
+        }
+
+        // 録画PCからは制御PCにも送る
+        if (HomeSyncStatus.Connected && TryParseServerAddress(HomeSyncStatus.ServerDescription, out IPAddress serverAddress))
+            AddUnique(result, serverAddress);
+
         if (additionalTargets != null)
         {
             foreach (string text in additionalTargets)
@@ -412,6 +431,15 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
         }
 
         return result;
+    }
+
+    // "名前 (192.168.0.10:50610)" からアドレスを取り出す
+    private static bool TryParseServerAddress(string description, out IPAddress address)
+    {
+        address = null;
+        int open = description?.LastIndexOf('(') ?? -1;
+        int colon = description?.LastIndexOf(':') ?? -1;
+        return open >= 0 && colon > open && IPAddress.TryParse(description.Substring(open + 1, colon - open - 1), out address);
     }
 
     private static void AddUnique(List<IPAddress> list, IPAddress address)
@@ -473,7 +501,8 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
         switch (command)
         {
             case StartCommand:
-                if (controller.IsRecording)
+                // Sync Cable では、開始はフレームの到着で決める
+                if (controller.IsRecording || trigger == Trigger.SyncCable)
                     return;
 
                 controller.StartRecording();
@@ -485,6 +514,14 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
                     return;
 
                 controller.StopAndSave();
+
+                // Sync Cable: 合図より後に届いた残りのフレームで記録を始め直さないよう、フレームが止まるまで待つ
+                if (trigger == Trigger.SyncCable)
+                {
+                    lastAutoStopClock = HomeSkeletonRecorder.ClockSeconds;
+                    waitForFramesToStop = true;
+                }
+
                 SetStatus($"{remote.Address} からの終了信号を受信しました");
                 break;
         }

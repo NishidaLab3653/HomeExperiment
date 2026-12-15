@@ -31,6 +31,9 @@ public class HomeSessionData
     // シーンを切り替える: 録画PCが同じシーンへ移る(HomeSceneFlow.RemoteScene の名前)
     public long sceneRequestId;
     public string sceneRequest = "";
+    // 試し撮りの開始・終了: 試し撮りのシーンを開いている録画PCが同じように開始・終了する("start" / "stop")
+    public long testCommandId;
+    public string testCommand = "";
 
     public bool HasKinectAssignments
     {
@@ -223,6 +226,14 @@ public static class HomeSession
         {
             data.sceneRequestId++;
             data.sceneRequest = scene ?? "";
+        });
+
+    // 制御PCから録画PCに試し撮りの開始・終了を指示する
+    public static HomeSessionData RequestTest(string command, string by) =>
+        Change(by, data =>
+        {
+            data.testCommandId++;
+            data.testCommand = command ?? "";
         });
 
     private static HomeSessionData Change(string by, Action<HomeSessionData> change)
