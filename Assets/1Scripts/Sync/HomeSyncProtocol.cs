@@ -262,6 +262,8 @@ public class HomeSyncRequest
     public string clientStatus;
     // 録画PCにつないでいるキネクトのシリアル番号(デバイスの番号順。制御PCのキネクトの割り当てに使う)
     public string[] clientKinectSerials;
+    // 録画PCが制御PCの指示(点群を撮る など)をどこまで行ったか(制御PCの画面に出す)
+    public string clientReport;
     public string experiment;
     public string path;
     public string guid;

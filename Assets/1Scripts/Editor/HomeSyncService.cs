@@ -19,6 +19,7 @@ public static class HomeSyncService
     private static string publishedSubject;
     private static string runningConfig;
     private static double nextSettingsCheck;
+    private static bool warnedDirtyScene;
 
     static HomeSyncService()
     {
@@ -109,6 +110,37 @@ public static class HomeSyncService
 
         HomeSyncStatus.Running = server != null || client != null;
 
+        // 制御PCからの「点群を撮る」(制御PC自身のキネクトも同じように撮る)
+        if (server != null || client != null)
+            HomeRemoteCommands.PollCapture();
+
+        // 録画PCが再生していないときに制御PCが記録のシーンを開いたら、シーンマネージャーから再生して後を追う
+        if (client != null && !EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode &&
+            HomeRemoteCommands.HasPendingScene(out string scene))
+        {
+            if (HomeSceneFlow.FromRemoteName(scene) != null)
+            {
+                // 編集中のシーンを黙って閉じないよう、保存していない変更があるときは自動で再生しない
+                if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().isDirty)
+                {
+                    if (!warnedDirtyScene)
+                        Debug.LogWarning("[HomeSync] 制御PCが記録を始めましたが、このPCのシーンに保存していない変更があるため自動で再生しません。保存してください。");
+
+                    warnedDirtyScene = true;
+                }
+                else
+                {
+                    Debug.Log("[HomeSync] 制御PCが記録を始めたので、シーンマネージャーから再生します。");
+                    UnityEditor.SceneManagement.EditorSceneManager.OpenScene(ManagerScene);
+                    EditorApplication.isPlaying = true;
+                }
+            }
+            else
+            {
+                HomeRemoteCommands.MarkSceneHandled();
+            }
+        }
+
         if (server != null)
         {
             // 制御PCでセッションが変わったら、配る内容を差し替える
@@ -124,7 +156,7 @@ public static class HomeSyncService
 
             HomeSyncStatus.Clients = server.GetClients().ConvertAll(c => new HomeSyncStatus.ClientInfo
             {
-                name = c.name, address = c.address, status = c.status, kinectSerials = c.kinectSerials, lastSeen = c.lastSeen
+                name = c.name, address = c.address, status = c.status, kinectSerials = c.kinectSerials, report = c.report, lastSeen = c.lastSeen
             });
             Drain(server.Logs);
         }
@@ -133,6 +165,7 @@ public static class HomeSyncService
         {
             HomeSyncSettings current = HomeSyncSettings.Current;
             client.ReportedSerials = current.HasKinectsHere ? current.detectedSerials ?? new string[0] : new string[0];
+            client.Report = HomeRemoteCommands.Report;
             HomeSyncStatus.Connected = client.Connected;
             HomeSyncStatus.Status = client.Status;
             HomeSyncStatus.ServerDescription = client.ServerDescription;

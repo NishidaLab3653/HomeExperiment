@@ -20,6 +20,7 @@ public class HomeSyncServer
         public string address;
         public string status;
         public string[] kinectSerials = new string[0];
+        public string report = "";
         public DateTime lastSeen;
     }
 
@@ -255,6 +256,9 @@ public class HomeSyncServer
 
             if (request.clientKinectSerials != null)
                 info.kinectSerials = request.clientKinectSerials;
+
+            if (request.clientReport != null)
+                info.report = request.clientReport;
         }
     }
 

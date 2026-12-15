@@ -107,6 +107,13 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
 
         // KinectPointCloudOnce はデバイスを Start で開くので、その前に表示/非表示と deviceIndex を反映する
         HomeKinectDeviceIndex.ApplyToScene(KinectTable);
+
+        if (HomeSceneFlow.IsRemoteCalibration)
+        {
+            PrepareRemoteCalibration();
+            return;
+        }
+
         PrepareSavedReferencePointCloud();
 
         // 保存済みの点群を使う基準キネクトはデバイスを開かないので重なりの確認から外す
@@ -154,9 +161,67 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
         savedReferenceKinect = reference;
     }
 
+    // 制御PCのキャリブレーション: 各PCが撮った保存済みの点群があるキネクトを全部表示し、デバイスは開かない
+    private void PrepareRemoteCalibration()
+    {
+        bool valid = HomeExperimentPaths.IsValidRootDirectory(DataRootDirectory, out _) &&
+                     HomeExperimentPaths.IsValidFolderName(ExperimentName, out _);
+        int shown = 0;
+
+        foreach (HomeKinect kinect in GetKinects(true))
+        {
+            bool hasCloud = valid && File.Exists(HomeExperimentPaths.GetKinectPointCloudPath(DataRootDirectory, ExperimentName, kinect.KinectId));
+            kinect.gameObject.SetActive(hasCloud);
+
+            foreach (KinectPointCloudOnce live in kinect.GetComponentsInChildren<KinectPointCloudOnce>(true))
+                live.enabled = false;
+
+            if (hasCloud)
+                shown++;
+        }
+
+        // 試し撮りはこのPCのキネクトしか撮れないので、ここでは使わない(Space は何度でも保存に使う)
+        foreach (HomeTestRecording test in FindObjectsOfType<HomeTestRecording>(true))
+            test.enabled = false;
+
+        Debug.Log($"[HomeEnvSetup] 制御PCのキャリブレーション: 保存済みの点群があるキネクト {shown} 台を表示します。");
+    }
+
+    // 保存済みの点群を、キネクトの子の点群オブジェクト(ICP が動かす元)に入れる
+    private void ShowRemotePointClouds()
+    {
+        foreach (HomeKinect kinect in GetKinects(false))
+        {
+            KinectPointCloudOnce holder = kinect.GetComponentInChildren<KinectPointCloudOnce>(true);
+            MeshFilter filter = holder != null ? holder.GetComponent<MeshFilter>() : null;
+            string path = HomeExperimentPaths.GetKinectPointCloudPath(DataRootDirectory, ExperimentName, kinect.KinectId);
+
+            if (filter == null || !HomePointCloudIO.TryLoad(path, out List<Vector3> points))
+            {
+                Debug.LogWarning($"[HomeEnvSetup] Kinect{kinect.KinectId} の点群を表示できませんでした: {path}");
+                continue;
+            }
+
+            // 点群はキネクトのローカル座標なので、点群オブジェクトの座標に直す
+            Matrix4x4 toHolder = holder.transform.worldToLocalMatrix * kinect.transform.localToWorldMatrix;
+
+            for (int i = 0; i < points.Count; i++)
+                points[i] = toHolder.MultiplyPoint3x4(points[i]);
+
+            filter.sharedMesh = HomePointCloudIO.CreatePointMesh(points, $"Kinect{kinect.KinectId}_SavedPointCloud");
+            Debug.Log($"[HomeEnvSetup] Kinect{kinect.KinectId} の保存済み点群 {points.Count} 点を表示しました: {path}");
+        }
+    }
+
     private void Start()
     {
         LoadInitialKinectPoses();
+
+        if (HomeSceneFlow.IsRemoteCalibration)
+        {
+            ShowRemotePointClouds();
+            return;
+        }
 
         if (savedReferenceKinect != null)
             ShowSavedReferencePointCloud(savedReferenceKinect);
@@ -312,6 +377,8 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
         int pointCloudCount = 0;
         bool roomPlacement = HomeSceneFlow.IsRoomPlacement;
 
+        bool remote = HomeSceneFlow.IsRemoteCalibration;
+
         if (roomPlacement)
             Debug.Log("[HomeEnvSetup] 「部屋と物体の配置」なので、キネクトの位置姿勢・点群は保存しません。");
 
@@ -321,6 +388,16 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
             if (kinect == savedReferenceKinect)
             {
                 Debug.Log($"[HomeEnvSetup] Kinect{kinect.KinectId} は保存済みの点群を基準に使っているため、位置姿勢と点群を上書きしません。");
+                continue;
+            }
+
+            // 制御PCのキャリブレーション: 位置だけを保存する(点群は各PCが撮ったものをそのまま使う。本体は割り当てのシリアル番号)
+            if (remote)
+            {
+                HomeKinectAssignment assignment = HomeSession.Current.FindAssignment(kinect.KinectId);
+                kinect.SavePose(HomeExperimentPaths.GetKinectTransformPath(DataRootDirectory, ExperimentName, kinect.KinectId),
+                    assignment != null ? assignment.serialNumber : null, assignment != null ? assignment.deviceIndex : -1);
+                kinectCount++;
                 continue;
             }
 

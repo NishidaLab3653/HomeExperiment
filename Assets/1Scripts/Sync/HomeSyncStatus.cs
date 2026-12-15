@@ -12,6 +12,8 @@ public static class HomeSyncStatus
         public string address;
         public string status;
         public string[] kinectSerials = new string[0];
+        // 制御PCの指示(点群を撮る など)をどこまで行ったか
+        public string report = "";
         public DateTime lastSeen;
 
         public bool IsAlive => (DateTime.Now - lastSeen).TotalSeconds < 10;

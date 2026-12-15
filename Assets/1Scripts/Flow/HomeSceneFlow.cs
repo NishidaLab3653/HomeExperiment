@@ -36,6 +36,13 @@ public static class HomeSceneFlow
         "続けて Space キーで試し撮り → もう一度 Space で終了し、フレームの抜けを確かめる(任意)",
         "終わったら「メニューに戻る」");
 
+    // 制御PCのキャリブレーション。各PCが撮って送ってきた点群を、このPCでまとめて位置合わせする(キネクトは開かない)
+    public static readonly SceneInfo CalibrationRemote = new SceneInfo(SetupScene, "位置合わせ",
+        "撮った点群が表示されるまで待つ",
+        "ずれているキネクトは、シーンビューでおおまかに動かしてから ICP のボタンで合わせる",
+        "合ったら Space で保存(全PCに配られる)",
+        "終わったら「メニューに戻る」");
+
     // 同じシーン0を「部屋と物体の配置」に使う。このときはキネクトの位置を保存せず、部屋と物体だけを保存する
     public static readonly SceneInfo RoomPlacement = new SceneInfo(SetupScene, "部屋と物体の配置",
         "保存済みのキネクトの点群が表示されるまで待つ(録画PCで位置合わせしたもの)",
@@ -71,7 +78,39 @@ public static class HomeSceneFlow
     public static bool IsRoomPlacement => Active == RoomPlacement;
 
     // シーンマネージャーから「キャリブレーション」として開いているか
-    public static bool IsCalibration => Active == Setup;
+    public static bool IsCalibration => Active == Setup || Active == CalibrationRemote;
+
+    // 制御PCのキャリブレーション: 各PCが撮って送ってきた保存済みの点群を、このPCで全部まとめて位置合わせする
+    // (キネクトのデバイスは開かない)
+    public static bool IsRemoteCalibration => Active == CalibrationRemote;
+
+    // シーンマネージャーのシーンを表示しているか
+    public static bool IsManagerSceneActive => SceneManager.GetActiveScene().path == ManagerScene;
+
+    // ------------------------------------------------------------
+    // 制御PCから録画PCへのシーンの指示(セッションの sceneRequest に入れる名前)
+    // ------------------------------------------------------------
+
+    public const string RemoteMenu = "Menu";
+    public const string RemoteRecording = "Recording";
+    public const string RemoteRecordingMulti = "RecordingMulti";
+
+    public static SceneInfo FromRemoteName(string name) =>
+        name == RemoteRecording ? Recording :
+        name == RemoteRecordingMulti ? RecordingMulti : null;
+
+    // 制御PCで記録のシーンを開き、録画PCにも同じシーンを開かせる。
+    // 制御PCにキネクトが無いときは、制御PCは開かずに指示だけ出す
+    public static void LoadEverywhere(SceneInfo scene, bool loadHere)
+    {
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+
+        if (settings.role == HomeSyncRole.Control)
+            HomeSession.RequestScene(scene == RecordingMulti ? RemoteRecordingMulti : RemoteRecording, settings.DisplayName);
+
+        if (loadHere)
+            Load(scene);
+    }
 
     public static void Load(SceneInfo scene)
     {
@@ -82,6 +121,12 @@ public static class HomeSceneFlow
 
     public static void ReturnToMenu()
     {
+        // 制御PCが記録のシーンから戻るときは、録画PCも戻す
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+
+        if (settings.role == HomeSyncRole.Control && (Active == Recording || Active == RecordingMulti))
+            HomeSession.RequestScene(RemoteMenu, settings.DisplayName);
+
         Active = null;
         HomeSceneFlowOverlay.Hide();
         LoadPath(ManagerScene);
@@ -134,7 +179,7 @@ public class HomeSceneFlowOverlay : MonoBehaviour
     }
 
     // 記録中・試し撮り中はシーンを離れない(データを失わないため)
-    private static string BusyReason()
+    public static string BusyReason()
     {
         foreach (HomeSkeletonRecordingController controller in FindObjectsOfType<HomeSkeletonRecordingController>())
         {
@@ -201,4 +246,43 @@ public class HomeSceneFlowOverlay : MonoBehaviour
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "(未設定)" : value;
+}
+
+// 録画PC: 制御PCからのシーンの指示に従う(シーンをまたいで残る)。
+// 記録中・試し撮り中は、終わるまで待ってから移る。
+public class HomeRemoteSceneFollower : MonoBehaviour
+{
+    private static HomeRemoteSceneFollower instance;
+    private float nextCheck;
+
+    public static void Ensure()
+    {
+        if (instance != null)
+            return;
+
+        GameObject go = new GameObject("HomeRemoteSceneFollower");
+        DontDestroyOnLoad(go);
+        instance = go.AddComponent<HomeRemoteSceneFollower>();
+    }
+
+    private void Update()
+    {
+        if (Time.unscaledTime < nextCheck)
+            return;
+
+        nextCheck = Time.unscaledTime + 0.5f;
+
+        if (HomeSyncSettings.Current.role != HomeSyncRole.Recorder ||
+            !HomeRemoteCommands.HasPendingScene(out string scene) ||
+            HomeSceneFlowOverlay.BusyReason() != null)
+            return;
+
+        HomeRemoteCommands.MarkSceneHandled();
+        HomeSceneFlow.SceneInfo target = HomeSceneFlow.FromRemoteName(scene);
+
+        if (target != null && HomeSceneFlow.Active != target)
+            HomeSceneFlow.Load(target);
+        else if (target == null && scene == HomeSceneFlow.RemoteMenu && !HomeSceneFlow.IsManagerSceneActive)
+            HomeSceneFlow.ReturnToMenu();
+    }
 }

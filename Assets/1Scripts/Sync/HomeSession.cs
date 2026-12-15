@@ -25,6 +25,13 @@ public class HomeSessionData
     // キネクトの割り当て(制御PCで決めて全PCに配る)。どのキネクトを、どのPCの、どのキネクト本体で、どの同期モードで使うか
     public HomeKinectAssignment[] kinectAssignments = new HomeKinectAssignment[0];
 
+    // 制御PCからの指示。番号が増えたら、各PCが1回だけ実行する(HomeRemoteCommands)
+    // 点群を撮る: キネクトをつないでいる全PCが、割り当てられたキネクトの点群を Env に保存する
+    public long captureRequestId;
+    // シーンを切り替える: 録画PCが同じシーンへ移る(HomeSceneFlow.RemoteScene の名前)
+    public long sceneRequestId;
+    public string sceneRequest = "";
+
     public bool HasKinectAssignments
     {
         get
@@ -206,6 +213,31 @@ public static class HomeSession
         return data;
     }
 
+    // 制御PCから全PCに「点群を撮る」を指示する
+    public static HomeSessionData RequestCapture(string by) =>
+        Change(by, data => data.captureRequestId++);
+
+    // 制御PCから録画PCに「このシーンへ移る」を指示する
+    public static HomeSessionData RequestScene(string scene, string by) =>
+        Change(by, data =>
+        {
+            data.sceneRequestId++;
+            data.sceneRequest = scene ?? "";
+        });
+
+    private static HomeSessionData Change(string by, Action<HomeSessionData> change)
+    {
+        HomeSessionData data = Current.Clone();
+        change(data);
+        data.revision++;
+        data.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        data.updatedBy = by;
+        HomeSyncPaths.WriteJson(HomeSyncPaths.SessionPath, data);
+        current = data;
+        currentStamp = File.GetLastWriteTimeUtc(HomeSyncPaths.SessionPath);
+        return data;
+    }
+
     // 制御PCで実験の名前・実験対象者を変えて配信する(revision を 1 増やす)
     public static HomeSessionData Publish(string experimentName, string subjectName, string by)
     {
@@ -304,6 +336,7 @@ public static class HomeSyncPaths
     public static string SessionPath => Path.Combine(UserSettingsDirectory, "HomeExperimentSession.json");
     public static string SettingsPath => Path.Combine(UserSettingsDirectory, "HomeExperimentSync.json");
     public static string SyncStatePath => Path.Combine(UserSettingsDirectory, "HomeExperimentSyncState.json");
+    public static string CommandStatePath => Path.Combine(UserSettingsDirectory, "HomeExperimentCommandState.json");
 
     public static T ReadJson<T>(string path) where T : class
     {

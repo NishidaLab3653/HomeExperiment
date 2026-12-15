@@ -59,6 +59,7 @@ public class HomeSyncClient
     public volatile string Status = "制御PCを探しています…";
     // 制御PCに知らせる、このPCにつないでいるキネクトのシリアル番号(メインスレッドから差し替える)
     public volatile string[] ReportedSerials = new string[0];
+    public volatile string Report = "";
     public volatile string ServerDescription = "";
     public volatile string LastSyncedAt = "";
     public volatile bool Connected;
@@ -150,7 +151,8 @@ public class HomeSyncClient
         HomeSessionData local = HomeSyncPaths.ReadJson<HomeSessionData>(HomeSyncPaths.SessionPath) ?? new HomeSessionData();
         HomeSessionData remote = status.session ?? new HomeSessionData();
 
-        if (remote.revision != local.revision || remote.experimentName != local.experimentName || remote.subjectName != local.subjectName)
+        if (remote.revision != local.revision || remote.experimentName != local.experimentName || remote.subjectName != local.subjectName ||
+            remote.captureRequestId != local.captureRequestId || remote.sceneRequestId != local.sceneRequestId)
         {
             HomeSyncPaths.WriteJson(HomeSyncPaths.SessionPath, remote);
             Log($"セッションを受け取りました: 実験 {Show(remote.experimentName)} / 実験対象者 {Show(remote.subjectName)}");
@@ -477,6 +479,7 @@ public class HomeSyncClient
     {
         request.client = clientName;
         request.clientKinectSerials = ReportedSerials ?? new string[0];
+        request.clientReport = Report ?? "";
 
         using (TcpClient connection = new TcpClient())
         {
