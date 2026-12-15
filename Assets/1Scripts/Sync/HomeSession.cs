@@ -306,6 +306,10 @@ public static class HomeSharedSession
         if (!settings.UsesNetwork)
             return table;
 
+        // 制御PC・録画PC: キネクトの台数と名前は、制御PCが配った割り当てのとおり
+        if (session?.kinectAssignments != null && session.kinectAssignments.Length > 0)
+            table = Array.ConvertAll(session.kinectAssignments, a => new HomeKinectDeviceIndex(a.kinectId, a.deviceIndex));
+
         string[] serials = settings.detectedSerials ?? new string[0];
         HomeKinectDeviceIndex[] result = new HomeKinectDeviceIndex[table.Length];
 

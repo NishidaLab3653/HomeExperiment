@@ -47,9 +47,9 @@ public static class HomeSceneFlow
 
     // 同じシーン0を「部屋と物体の配置」に使う。このときはキネクトの位置を保存せず、部屋と物体だけを保存する
     public static readonly SceneInfo RoomPlacement = new SceneInfo(SetupScene, "部屋の配置",
-        "部屋と物体を動かす",
-        "Space で保存(全PCに配る)",
-        "シーンにも残すなら Transform をコピー");
+        "Project のモデルをシーンにドラッグ",
+        "左下のボタンで「部屋」か「対象物体」に入れる",
+        "Space で保存(全PCに配る)");
 
     public static readonly SceneInfo Recording = new SceneInfo(RecordingScene, "記録",
         "「準備完了」を待つ",
@@ -210,9 +210,10 @@ public class HomeSceneFlowOverlay : MonoBehaviour
 
         if (boxStyle == null)
         {
-            boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(12, 12, 10, 10) };
-            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = true };
-            textStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true };
+            boxStyle = HomePanelStyle.From(GUI.skin.box);
+            boxStyle.padding = new RectOffset(12, 12, 10, 10);
+            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = Color.white } };
+            textStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, normal = { textColor = Color.white } };
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 18 };
         }
 
@@ -313,5 +314,26 @@ public class HomeRemoteSceneFollower : MonoBehaviour
             HomeSceneFlow.Load(target);
         else if (target == null && scene == HomeSceneFlow.RemoteMenu && !HomeSceneFlow.IsManagerSceneActive)
             HomeSceneFlow.ReturnToMenu();
+    }
+}
+
+// 画面に重ねるパネルの見た目(後ろが透けて文字が読みにくくならないよう、ほぼ不透明な暗い背景にする)
+public static class HomePanelStyle
+{
+    private static Texture2D background;
+
+    public static GUIStyle From(GUIStyle source)
+    {
+        if (background == null)
+        {
+            background = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
+            background.SetPixel(0, 0, new Color(0.09f, 0.10f, 0.12f, 0.94f));
+            background.Apply();
+        }
+
+        GUIStyle style = new GUIStyle(source);
+        style.normal.background = background;
+        style.normal.textColor = new Color(0.95f, 0.96f, 0.97f);
+        return style;
     }
 }

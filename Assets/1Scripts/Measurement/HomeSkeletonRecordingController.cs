@@ -99,10 +99,12 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
 
         // 各キネクトはカメラを Start で開くので、それより前(Awake)に表示/非表示・deviceIndex・syncMode を反映する。
         // HomeEnvLoader(Awake で表示中のキネクトの位置姿勢を読む)より先に実行されるよう DefaultExecutionOrder を下げてある。
+        // キネクトはシーンに置かず、キネクトの表(台数・A, B …)のとおりに作る
+        HomeKinectRig.Ensure(KinectTable, HomeKinectRig.Kind.Recorder);
         HomeKinectDeviceIndex.ApplyToScene(KinectTable);
         HomeKinectDeviceIndex.WarnDuplicates(nameof(HomeSkeletonRecordingController));
 
-        if (recorders == null || recorders.Length == 0)
+        if (recorders == null || !System.Array.Exists(recorders, r => r != null))
             recorders = FindObjectsOfType<HomeSkeletonRecorder>();
 
         foreach (HomeSkeletonRecorder recorder in recorders)
@@ -359,7 +361,10 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
             return;
 
         if (statusStyle == null)
-            statusStyle = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = 16, wordWrap = true };
+            statusStyle = HomePanelStyle.From(GUI.skin.box);
+            statusStyle.alignment = TextAnchor.UpperLeft;
+            statusStyle.fontSize = 16;
+            statusStyle.wordWrap = true;
 
         StringBuilder text = new StringBuilder();
         text.AppendLine($"実験: {env.ExperimentName}   実験対象者: {SubjectName}" +

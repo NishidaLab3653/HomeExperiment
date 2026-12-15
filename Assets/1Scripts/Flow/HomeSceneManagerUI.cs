@@ -806,19 +806,40 @@ public class HomeSceneManagerUI : MonoBehaviour
         if (assignmentDraft != null && (assignmentDirty || assignmentDraftRevision == session.revision))
             return;
 
-        HomeKinectDeviceIndex[] ids = settings.kinects != null && settings.kinects.Length > 0 ? settings.kinects : HomeKinectDeviceIndex.CreateDefault();
-        assignmentDraft = new HomeKinectAssignment[ids.Length];
+        // 台数は配った割り当てのとおり(以前の「使わない」が後ろに続いていたら、その分は数えない)。まだ無ければ1台
+        int count = 0;
 
-        for (int i = 0; i < ids.Length; i++)
+        for (int i = 0; i < (session.kinectAssignments?.Length ?? 0); i++)
         {
-            HomeKinectAssignment saved = session.FindAssignment(ids[i].kinectId);
-            assignmentDraft[i] = saved != null
-                ? JsonUtility.FromJson<HomeKinectAssignment>(JsonUtility.ToJson(saved))
-                : new HomeKinectAssignment { kinectId = ids[i].kinectId };
+            if (session.kinectAssignments[i] != null && session.kinectAssignments[i].IsAssigned)
+                count = i + 1;
         }
+
+        assignmentDraft = new HomeKinectAssignment[0];
+        ResizeAssignmentDraft(Mathf.Max(1, count), session);
 
         assignmentDraftRevision = session.revision;
         assignmentDirty = false;
+    }
+
+    private const int MaxKinects = 6;
+
+    // 台数を変える。名前は A から順番。残る分の割り当てはそのまま
+    private void ResizeAssignmentDraft(int count, HomeSessionData session)
+    {
+        HomeKinectAssignment[] resized = new HomeKinectAssignment[count];
+
+        for (int i = 0; i < count; i++)
+        {
+            string id = HomeKinectRig.IdOf(i);
+            HomeKinectAssignment saved = i < assignmentDraft.Length ? assignmentDraft[i] : session?.FindAssignment(id);
+            resized[i] = saved != null
+                ? JsonUtility.FromJson<HomeKinectAssignment>(JsonUtility.ToJson(saved))
+                : new HomeKinectAssignment { kinectId = id };
+            resized[i].kinectId = id;
+        }
+
+        assignmentDraft = resized;
     }
 
     private void DrawKinects()
@@ -835,23 +856,53 @@ public class HomeSceneManagerUI : MonoBehaviour
         EnsureAssignmentDraft(settings);
         List<PcKinects> pcs = AssignablePcs(settings);
 
-        string[] pcLabels = new string[pcs.Count + 1];
-        pcLabels[0] = "使わない";
+        // 台数
+        GUILayout.BeginVertical(panelStyle);
+        GUILayout.Label("<b>キネクトの台数</b>", headStyle);
+        string[] countLabels = new string[MaxKinects];
+
+        for (int i = 0; i < MaxKinects; i++)
+            countLabels[i] = $"{i + 1} 台";
+
+        int pickedCount = Choice(assignmentDraft.Length - 1, countLabels, MaxKinects) + 1;
+
+        if (pickedCount != assignmentDraft.Length && pickedCount > 0)
+        {
+            ResizeAssignmentDraft(pickedCount, null);
+            assignmentDirty = true;
+        }
+
+        GUILayout.EndVertical();
+
+        string[] pcLabels = new string[pcs.Count];
 
         for (int i = 0; i < pcs.Count; i++)
-            pcLabels[i + 1] = pcs[i].label;
+            pcLabels[i] = pcs[i].label;
 
         foreach (HomeKinectAssignment entry in assignmentDraft)
         {
             GUILayout.BeginVertical(panelStyle);
-            GUILayout.Label($"<b>Kinect {entry.kinectId}</b>", headStyle);
+            GUILayout.Label($"<b><color=#{ColorUtility.ToHtmlStringRGB(HomeKinectRig.ColorOf(entry.kinectId))}>●</color> Kinect {entry.kinectId}</b>  どのPCにつなぐか", headStyle);
 
-            int pcIndex = entry.IsAssigned ? pcs.FindIndex(p => string.Equals(p.name, entry.pcName.Trim(), StringComparison.OrdinalIgnoreCase)) + 1 : 0;
-            int pickedPc = Choice(pcIndex, pcLabels, Mathf.Min(4, pcLabels.Length));
-
-            if (pickedPc != pcIndex)
+            // つなぐPCが1台しかなければ、そのPCにする
+            if (!entry.IsAssigned && pcs.Count == 1)
             {
-                entry.pcName = pickedPc == 0 ? "" : pcs[pickedPc - 1].name;
+                entry.pcName = pcs[0].name;
+                entry.syncMode = Array.Exists(assignmentDraft, a => a != entry && a.IsAssigned && a.syncMode == HomeKinectDeviceIndex.SyncMode.Master)
+                    ? HomeKinectDeviceIndex.SyncMode.Subordinate
+                    : HomeKinectDeviceIndex.SyncMode.Master;
+                assignmentDirty = true;
+            }
+
+            int pcIndex = entry.IsAssigned ? pcs.FindIndex(p => string.Equals(p.name, entry.pcName.Trim(), StringComparison.OrdinalIgnoreCase)) : -1;
+            int pickedPc = pcLabels.Length > 0 ? Choice(pcIndex, pcLabels, Mathf.Min(4, pcLabels.Length)) : -1;
+
+            if (pcLabels.Length == 0)
+                GUILayout.Label(Colored("キネクトをつないだPCが見つかりません", Warn), smallStyle);
+
+            if (pickedPc != pcIndex && pickedPc >= 0)
+            {
+                entry.pcName = pcs[pickedPc].name;
                 entry.serialNumber = "";
                 entry.deviceIndex = 0;
 
@@ -864,8 +915,8 @@ public class HomeSceneManagerUI : MonoBehaviour
                 assignmentDirty = true;
             }
 
-            if (entry.IsAssigned && pickedPc > 0)
-                DrawKinectDevice(entry, pcs[pickedPc - 1]);
+            if (entry.IsAssigned && pickedPc >= 0)
+                DrawKinectDevice(entry, pcs[pickedPc]);
 
             GUILayout.EndVertical();
         }
@@ -963,7 +1014,10 @@ public class HomeSceneManagerUI : MonoBehaviour
         foreach (HomeKinectAssignment a in assignments)
         {
             if (!a.IsAssigned)
+            {
+                problems.Add($"Kinect {a.kinectId}: つなぐPCを選んでください");
                 continue;
+            }
 
             if (string.IsNullOrEmpty(a.serialNumber))
                 problems.Add($"Kinect {a.kinectId}: キネクト本体を選んでください");
@@ -1122,7 +1176,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             : "まだ置いていません", textStyle);
         GUILayout.EndVertical();
 
-        Hint("Space で保存(全PCに配られる)");
+        Hint("この実験の Env に保存(全PCに配られる)");
         GUILayout.Space(8);
 
         if (BigButton("配置を始める"))

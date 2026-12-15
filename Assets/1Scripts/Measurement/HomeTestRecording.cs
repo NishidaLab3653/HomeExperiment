@@ -528,7 +528,7 @@ public class HomeTestRecording : MonoBehaviour
 
         if (panelStyle == null)
         {
-            panelStyle = new GUIStyle(GUI.skin.box);
+            panelStyle = HomePanelStyle.From(GUI.skin.box);
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 20 };
             labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold };
         }
@@ -744,7 +744,10 @@ public class HomeTestRecording : MonoBehaviour
             return;
 
         if (style == null)
-            style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = 14, wordWrap = true };
+            style = HomePanelStyle.From(GUI.skin.box);
+            style.alignment = TextAnchor.UpperLeft;
+            style.fontSize = 14;
+            style.wordWrap = true;
 
         if (StepMode)
         {
@@ -838,7 +841,11 @@ public class HomeTestRecording : MonoBehaviour
         }
 
         if (stepStyle == null)
-            stepStyle = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = 20, wordWrap = true, padding = new RectOffset(12, 12, 10, 10) };
+            stepStyle = HomePanelStyle.From(GUI.skin.box);
+            stepStyle.alignment = TextAnchor.UpperLeft;
+            stepStyle.fontSize = 20;
+            stepStyle.wordWrap = true;
+            stepStyle.padding = new RectOffset(12, 12, 10, 10);
 
         GUIContent content = new GUIContent(text.ToString());
         float width = 560f;

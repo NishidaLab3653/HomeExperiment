@@ -67,6 +67,150 @@ public static class HomeRoomObjectIO
         return context.rooms.objects.Count;
     }
 
+    // ------------------------------------------------------------
+    // 部屋の配置(シーンマネージャーの「部屋」): 「部屋」「対象物体」の2つのフォルダで編集する
+    // ------------------------------------------------------------
+    //   RoomObjects
+    //     ├ 部屋       … この下のメッシュ・モデルはすべて部屋オブジェクト(RoomObjects.json)
+    //     └ 対象物体   … この直下の1つ1つが対象物体のグループ(名前が group)。その下のメッシュも同じ group(TargetObjects.json)
+    // シーンファイルに置いてある部屋は使わず、毎回 Env から組み立てる(実験ごとに Env だけが正しい)。
+
+    // folders の中身を Env に保存する。保存した部屋オブジェクトの個数を返す
+    public static int SaveFolders(string rootDirectory, string experimentName, Transform roomFolder, Transform targetFolder, out int targetCount)
+    {
+        string meshDir = HomeExperimentPaths.GetMeshDirectory(rootDirectory, experimentName);
+
+        if (Directory.Exists(meshDir))
+            Directory.Delete(meshDir, true);
+
+        string savedAt = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        SaveContext context = new SaveContext
+        {
+            rooms = new HomeRoomObjectList { experimentName = experimentName, savedAt = savedAt },
+            targets = new HomeRoomObjectList { experimentName = experimentName, savedAt = savedAt },
+            meshDir = meshDir
+        };
+
+        foreach (Transform child in roomFolder)
+            CollectItem(child, context, context.rooms, "", "");
+
+        targetCount = 0;
+
+        foreach (Transform group in targetFolder)
+        {
+            if (!group.gameObject.activeInHierarchy)
+                continue;
+
+            int before = context.targets.objects.Count;
+            CollectItem(group, context, context.targets, group.name, "target_");
+
+            if (context.targets.objects.Count > before)
+                targetCount++;
+        }
+
+        WriteList(HomeExperimentPaths.GetRoomObjectsPath(rootDirectory, experimentName), context.rooms, "部屋オブジェクト");
+        WriteList(HomeExperimentPaths.GetTargetObjectsPath(rootDirectory, experimentName), context.targets, "対象物体");
+        return context.rooms.objects.Count;
+    }
+
+    // node とその下のメッシュ・モデルを list に入れる
+    private static void CollectItem(Transform node, SaveContext context, HomeRoomObjectList list, string group, string meshFilePrefix)
+    {
+        GameObject go = node.gameObject;
+
+        if (!go.activeInHierarchy)
+            return;
+
+        string assetPath = null;
+
+        if (PrefabUtility.IsOutermostPrefabInstanceRoot(go))
+        {
+            GameObject source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(go);
+            assetPath = source != null ? AssetDatabase.GetAssetPath(source) : null;
+
+            if (string.IsNullOrEmpty(assetPath) || !assetPath.StartsWith("Assets/"))
+                assetPath = null;
+        }
+
+        if (assetPath != null)
+        {
+            if (HasVisibleMesh(node))
+            {
+                list.objects.Add(new HomeRoomObjectData
+                {
+                    name = go.name,
+                    group = group,
+                    sourceType = HomeRoomObjectData.SourceAsset,
+                    assetGuid = AssetDatabase.AssetPathToGUID(assetPath),
+                    assetPath = assetPath,
+                    position = node.position,
+                    rotation = node.rotation,
+                    scale = node.lossyScale
+                });
+            }
+
+            // モデルに元から入っている子はモデルから作り直されるので、後から足した物だけを見る
+            foreach (Transform child in node.GetComponentsInChildren<Transform>(true))
+            {
+                if (child != node && PrefabUtility.IsAddedGameObjectOverride(child.gameObject) &&
+                    !PrefabUtility.IsAddedGameObjectOverride(child.parent.gameObject))
+                    CollectItem(child, context, list, group, meshFilePrefix);
+            }
+
+            return;
+        }
+
+        MeshFilter meshFilter = node.GetComponent<MeshFilter>();
+        MeshRenderer meshRenderer = node.GetComponent<MeshRenderer>();
+
+        if (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled)
+        {
+            HomeRoomObjectData data = ToMeshEntry(go, meshFilter.sharedMesh, meshRenderer, group, $"{meshFilePrefix}{list.objects.Count:D3}_", context.meshDir);
+
+            if (data != null)
+                list.objects.Add(data);
+        }
+
+        foreach (Transform child in node)
+            CollectItem(child, context, list, group, meshFilePrefix);
+    }
+
+    private static HomeRoomObjectData ToMeshEntry(GameObject go, Mesh mesh, MeshRenderer renderer, string group, string filePrefix, string meshDir)
+    {
+        HomeRoomObjectData data = new HomeRoomObjectData
+        {
+            name = go.name,
+            group = group,
+            sourceType = HomeRoomObjectData.SourceMesh,
+            position = go.transform.position,
+            rotation = go.transform.rotation,
+            scale = go.transform.lossyScale
+        };
+
+        if (TryGetAssetReference(mesh, out string meshGuid, out long meshLocalId, out string meshPath))
+        {
+            data.meshAssetGuid = meshGuid;
+            data.meshLocalId = meshLocalId;
+            data.meshAssetPath = meshPath;
+        }
+        else if (mesh.isReadable)
+        {
+            data.meshFile = $"{filePrefix}{MakeSafeFileName(go.name)}.json";
+            Directory.CreateDirectory(meshDir);
+            File.WriteAllText(Path.Combine(meshDir, data.meshFile), JsonUtility.ToJson(ToMeshData(mesh)));
+        }
+        else
+        {
+            Debug.LogWarning($"[HomeRoomObjectIO] {go.name}: メッシュがアセットでなく、頂点も読めないため保存しません。");
+            return null;
+        }
+
+        foreach (Material material in renderer.sharedMaterials)
+            data.materials.Add(ToMaterialData(material));
+
+        return data;
+    }
+
     private static void WriteList(string path, HomeRoomObjectList list, string label)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -283,6 +427,103 @@ public static class HomeRoomObjectIO
     // ------------------------------------------------------------
     // Load
     // ------------------------------------------------------------
+
+    // 部屋の配置用: Env の部屋を roomFolder に、対象物体を targetFolder にグループごとに作る。
+    // モデルはモデルとのつながりを残したまま作る(そのまま保存し直せるように)。ファイルが無ければ何も作らない
+    public static void LoadForEditing(string rootDirectory, string experimentName, Transform roomFolder, Transform targetFolder)
+    {
+        string meshDir = HomeExperimentPaths.GetMeshDirectory(rootDirectory, experimentName);
+        string roomPath = HomeExperimentPaths.GetRoomObjectsPath(rootDirectory, experimentName);
+        string targetPath = HomeExperimentPaths.GetTargetObjectsPath(rootDirectory, experimentName);
+        int rooms = 0;
+        int targets = 0;
+
+        if (File.Exists(roomPath))
+        {
+            foreach (HomeRoomObjectData data in JsonUtility.FromJson<HomeRoomObjectList>(File.ReadAllText(roomPath)).objects)
+                rooms += Place(data, meshDir, roomFolder) != null ? 1 : 0;
+        }
+
+        if (File.Exists(targetPath))
+        {
+            List<HomeRoomObjectData> list = JsonUtility.FromJson<HomeRoomObjectList>(File.ReadAllText(targetPath)).objects;
+            Dictionary<string, List<HomeRoomObjectData>> groups = new Dictionary<string, List<HomeRoomObjectData>>();
+            List<string> order = new List<string>();
+
+            foreach (HomeRoomObjectData data in list)
+            {
+                string group = string.IsNullOrEmpty(data.group) ? data.name : data.group;
+
+                if (!groups.ContainsKey(group))
+                {
+                    groups[group] = new List<HomeRoomObjectData>();
+                    order.Add(group);
+                }
+
+                groups[group].Add(data);
+            }
+
+            foreach (string group in order)
+            {
+                List<HomeRoomObjectData> items = groups[group];
+
+                // 1つだけでグループと同じ名前なら、そのまま置く(箱を挟まない)
+                if (items.Count == 1 && items[0].name == group)
+                {
+                    targets += Place(items[0], meshDir, targetFolder) != null ? 1 : 0;
+                    continue;
+                }
+
+                Transform holder = new GameObject(group).transform;
+                holder.SetParent(targetFolder, false);
+
+                foreach (HomeRoomObjectData data in items)
+                    targets += Place(data, meshDir, holder) != null ? 1 : 0;
+            }
+        }
+
+        Debug.Log($"[HomeRoomObjectIO] 部屋の配置: Env から部屋 {rooms} 個・対象物体 {targets} 個を置きました。");
+    }
+
+    private static GameObject Place(HomeRoomObjectData data, string meshDir, Transform parent)
+    {
+        GameObject go = data.sourceType == HomeRoomObjectData.SourceMesh
+            ? CreateFromMesh(data, meshDir)
+            : CreateFromAssetLinked(data);
+
+        if (go == null)
+            return null;
+
+        go.name = data.name;
+        go.transform.SetParent(parent, false);
+        go.transform.SetPositionAndRotation(data.position, data.rotation);
+        go.transform.localScale = DivideScale(data.scale, parent != null ? parent.lossyScale : Vector3.one);
+        go.SetActive(true);
+        return go;
+    }
+
+    // モデルとのつながりを残して作る(保存し直すと、またモデルの参照として保存される)
+    private static GameObject CreateFromAssetLinked(HomeRoomObjectData data)
+    {
+#if UNITY_EDITOR
+        string assetPath = AssetDatabase.GUIDToAssetPath(data.assetGuid);
+
+        if (string.IsNullOrEmpty(assetPath))
+            assetPath = data.assetPath;
+
+        GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+
+        if (asset == null)
+        {
+            Debug.LogError($"[HomeRoomObjectIO] {data.name}: アセットが見つかりません (guid={data.assetGuid}, path={data.assetPath})");
+            return null;
+        }
+
+        return (GameObject)PrefabUtility.InstantiatePrefab(asset);
+#else
+        return CreateFromAsset(data);
+#endif
+    }
     // Env/RoomObjects.json を読み込み、parent の子として部屋オブジェクトを再生成する。
     // ファイルが無い場合は null を返す。
     public static List<GameObject> Load(string rootDirectory, string experimentName, Transform parent)

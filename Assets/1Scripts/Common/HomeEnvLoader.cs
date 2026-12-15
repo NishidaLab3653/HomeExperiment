@@ -85,9 +85,14 @@ public class HomeEnvLoader : MonoBehaviour, IHomeExperimentNameProvider
             TargetObjects = HomeRoomObjectIO.LoadTargets(rootDirectory, experimentName, parent);
         }
 
-        if (kinects != null)
+        // キネクトはプレイ開始時に作られる(HomeKinectRig)。インスペクターで指定が無ければシーンのものを全部使う
+        HomeKinect[] targets = kinects != null && System.Array.Exists(kinects, k => k != null)
+            ? kinects
+            : FindObjectsOfType<HomeKinect>(true);
+
+        if (targets.Length > 0)
         {
-            foreach (HomeKinect kinect in kinects)
+            foreach (HomeKinect kinect in targets)
             {
                 // 使わない(非表示の)キネクトは読み込まない
                 if (kinect == null || !kinect.gameObject.activeInHierarchy)

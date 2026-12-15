@@ -10,6 +10,9 @@ public class HomeKinect : MonoBehaviour
 
     public string KinectId => kinectId;
 
+    // キネクトのオブジェクトを作るとき(HomeKinectRig)に使う
+    public void SetKinectId(string id) => kinectId = id;
+
     // このプレイ中に保存済みの位置姿勢ファイルを適用できたか
     public bool PoseLoaded { get; private set; }
 

@@ -105,8 +105,25 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
     {
         HomeGpuCheck.LogOnce(nameof(HomeEnvSetup));
 
+        // キネクトはシーンに置かず、キネクトの表(台数・A, B …)のとおりに作る
+        HomeKinectRig.Ensure(KinectTable, HomeKinectRig.Kind.PointCloud, ReferenceKinectId, FindAlignButton());
+
         // KinectPointCloudOnce はデバイスを Start で開くので、その前に表示/非表示と deviceIndex を反映する
         HomeKinectDeviceIndex.ApplyToScene(KinectTable);
+
+        // シーンマネージャーから開いたときは、シーンファイルに置いてある部屋は使わず、この実験の Env から組み立てる
+        if (HomeSceneFlow.Active != null)
+            BuildRoomFromEnv();
+
+        // ICP のボタン(Canvas)は位置合わせのときだけ使う
+        if (HomeSceneFlow.IsRoomPlacement || HomeSceneFlow.IsTestRecording)
+        {
+            foreach (Canvas canvas in FindObjectsOfType<Canvas>(true))
+            {
+                if (canvas.GetComponentInChildren<UnityEngine.UI.Button>(true) != null)
+                    canvas.gameObject.SetActive(false);
+            }
+        }
 
         if (HomeSceneFlow.IsRemoteCalibration)
         {
@@ -170,6 +187,145 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
 
         savedReferenceKinect = reference;
     }
+
+    // ------------------------------------------------------------
+    // 部屋(Env だけを使う)
+    // ------------------------------------------------------------
+
+    public const string RoomFolderName = "部屋";
+    public const string TargetFolderName = "対象物体";
+
+    private Transform roomFolder;
+    private Transform targetFolder;
+
+    private void BuildRoomFromEnv()
+    {
+        Transform root = roomRoots != null && roomRoots.Length > 0 && roomRoots[0] != null ? roomRoots[0] : new GameObject("RoomObjects").transform;
+
+        // シーンファイルに置いてある部屋・物体は消す(再生を止めれば元に戻る)
+        foreach (Transform r in roomRoots ?? new Transform[0])
+        {
+            if (r == null)
+                continue;
+
+            List<GameObject> children = new List<GameObject>();
+
+            foreach (Transform child in r)
+                children.Add(child.gameObject);
+
+            foreach (GameObject child in children)
+            {
+                child.SetActive(false);
+                Destroy(child);
+            }
+        }
+
+        roomFolder = new GameObject(RoomFolderName).transform;
+        roomFolder.SetParent(root, false);
+        targetFolder = new GameObject(TargetFolderName).transform;
+        targetFolder.SetParent(root, false);
+
+        if (HomeExperimentPaths.IsValidRootDirectory(DataRootDirectory, out _) &&
+            HomeExperimentPaths.IsValidFolderName(ExperimentName, out _))
+            HomeRoomObjectIO.LoadForEditing(DataRootDirectory, ExperimentName, roomFolder, targetFolder);
+    }
+
+    // 部屋・対象物体のフォルダの外に置いたままの物(保存されない)
+    private List<string> UnplacedObjects()
+    {
+        List<string> names = new List<string>();
+
+        foreach (GameObject go in gameObject.scene.GetRootGameObjects())
+        {
+            if (!go.activeInHierarchy || go.GetComponentInChildren<HomeKinect>(true) != null || go.GetComponentInChildren<Canvas>(true) != null ||
+                go.GetComponent<Camera>() != null || go.GetComponent<Light>() != null || go.name.EndsWith("_SavedPointCloud"))
+                continue;
+
+            if (roomRoots != null && System.Array.IndexOf(roomRoots, go.transform) >= 0)
+                continue;
+
+            if (go.GetComponentInChildren<MeshRenderer>() != null)
+                names.Add(go.name);
+        }
+
+        return names;
+    }
+
+    private GUIStyle roomPanelStyle;
+    private GUIStyle roomTextStyle;
+    private GUIStyle roomButtonStyle;
+    private string roomMessage = "";
+
+    // 部屋の配置: 選んだ物をフォルダに入れるボタンと、保存の案内(左下)
+    private void OnGUI()
+    {
+        if (!HomeSceneFlow.IsRoomPlacement || roomFolder == null)
+            return;
+
+        if (roomPanelStyle == null)
+        {
+            roomPanelStyle = HomePanelStyle.From(GUI.skin.box);
+            roomPanelStyle.padding = new RectOffset(12, 12, 10, 10);
+            roomTextStyle = new GUIStyle(GUI.skin.label) { fontSize = 19, wordWrap = true, richText = true, normal = { textColor = Color.white } };
+            roomButtonStyle = new GUIStyle(GUI.skin.button) { fontSize = 19, fixedHeight = 42 };
+        }
+
+        const float width = 460f;
+        List<string> unplaced = UnplacedObjects();
+        float height = 210f + (unplaced.Count > 0 ? 60f : 0f) + (string.IsNullOrEmpty(roomMessage) ? 0f : 34f);
+        GUILayout.BeginArea(new Rect(10, Screen.height - height - 10, width, height), roomPanelStyle);
+
+        GUILayout.Label($"部屋 {roomFolder.childCount} 個 / 対象物体 {targetFolder.childCount} 個", roomTextStyle);
+#if UNITY_EDITOR
+        Transform selected = UnityEditor.Selection.activeTransform;
+        GUILayout.Label(selected != null ? $"選択中: <b>{selected.name}</b>" : "シーンで物を選んでください", roomTextStyle);
+        GUI.enabled = selected != null && selected != roomFolder && selected != targetFolder;
+
+        using (new GUILayout.HorizontalScope())
+        {
+            if (GUILayout.Button("→ 部屋に入れる", roomButtonStyle))
+                MoveInto(selected, roomFolder);
+
+            if (GUILayout.Button("→ 対象物体に入れる", roomButtonStyle))
+                MoveInto(selected, targetFolder);
+        }
+
+        GUI.enabled = true;
+#endif
+        if (unplaced.Count > 0)
+            GUILayout.Label($"<color=#ffb060>保存されない: {string.Join(", ", unplaced)}</color>", roomTextStyle);
+
+        if (!string.IsNullOrEmpty(roomMessage))
+            GUILayout.Label(roomMessage, roomTextStyle);
+
+        GUILayout.Label("<b>Space で保存</b>", roomTextStyle);
+        GUILayout.EndArea();
+    }
+
+#if UNITY_EDITOR
+    private void MoveInto(Transform item, Transform folder)
+    {
+        if (item == null)
+            return;
+
+        // 選んだのがモデルの中の部品なら、モデルごと動かす
+        GameObject model = UnityEditor.PrefabUtility.GetOutermostPrefabInstanceRoot(item.gameObject);
+        Transform top = model != null ? model.transform : item;
+
+        // すでにフォルダの中にあるなら、フォルダの直下の物ごと動かす
+        for (Transform t = top; t != null; t = t.parent)
+        {
+            if (t.parent == roomFolder || t.parent == targetFolder)
+            {
+                top = t;
+                break;
+            }
+        }
+
+        top.SetParent(folder, true);
+        roomMessage = $"{top.name} → {folder.name}";
+    }
+#endif
 
     // 制御PCのキャリブレーション: 各PCが撮った保存済みの点群があるキネクトを全部表示し、デバイスは開かない
     private void PrepareRemoteCalibration()
@@ -451,6 +607,14 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
             Debug.Log("[HomeEnvSetup] このPCは同期の録画PCなので、部屋オブジェクト・対象物体は保存しません(制御PCで保存したものを受け取ります)。");
         else if (calibrationOnly)
             Debug.Log("[HomeEnvSetup] キャリブレーションでは部屋オブジェクト・対象物体を保存しません(シーンマネージャーの「部屋と物体の配置」で保存します)。");
+        else if (roomFolder != null && targetFolder != null)
+        {
+            if (HomeSceneFlow.IsRoomPlacement)
+            {
+                roomObjectCount = HomeRoomObjectIO.SaveFolders(DataRootDirectory, ExperimentName, roomFolder, targetFolder, out targetObjectCount);
+                roomMessage = $"保存しました {System.DateTime.Now:HH:mm:ss}";
+            }
+        }
         else if (!saveRoomObjects)
             Debug.Log("[HomeEnvSetup] Save Room Objects がオフのため、部屋オブジェクト・対象物体は保存しません(Envの既存ファイルはそのまま)。");
         else if (roots.Count == 0)
@@ -509,9 +673,23 @@ public class HomeEnvSetup : MonoBehaviour, IHomeExperimentNameProvider, IHomeDat
         }
     }
 
+    // 位置合わせの ICP を動かすボタン(Canvas の ICP)
+    private static UnityEngine.UI.Button FindAlignButton()
+    {
+        UnityEngine.UI.Button[] buttons = FindObjectsOfType<UnityEngine.UI.Button>(true);
+
+        foreach (UnityEngine.UI.Button button in buttons)
+        {
+            if (button.name == "ICP")
+                return button;
+        }
+
+        return buttons.Length > 0 ? buttons[0] : null;
+    }
+
     private IEnumerable<HomeKinect> GetKinects(bool includeInactive)
     {
-        HomeKinect[] targets = kinects != null && kinects.Length > 0
+        HomeKinect[] targets = kinects != null && System.Array.Exists(kinects, k => k != null)
             ? kinects
             : FindObjectsOfType<HomeKinect>(true);
 

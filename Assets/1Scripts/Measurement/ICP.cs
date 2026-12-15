@@ -39,6 +39,18 @@ public class ICP : MonoBehaviour
         set => referenceRoot = value;
     }
 
+    // キネクトのオブジェクトを作るとき(HomeKinectRig)に使う。値は以前シーンに置いていた ICP と同じ
+    public void Configure(Transform moving, Transform reference, Button button)
+    {
+        movingRoot = moving;
+        referenceRoot = reference;
+        alignButton = button;
+        iterations = 20;
+        maxSourcePoints = 1200;
+        maxTargetPoints = 8000;
+        maxCorrespondenceDistance = 0.25f;
+    }
+
     private void Reset()
     {
         sourcePointCloud = GetComponent<MeshFilter>();
