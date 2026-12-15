@@ -95,9 +95,20 @@ public class HomeTestRecording : MonoBehaviour
     private bool previewPlaying;
     private GUIStyle panelStyle;
     private GUIStyle buttonStyle;
+    private GUIStyle stepStyle;
+    private GUIStyle labelStyle;
+    // シーンマネージャーの「試し撮り」で出す短い結果
+    private string stepResult = "";
 
     private void Awake()
     {
+        // シーンマネージャーから「試し撮り」以外(部屋の配置・位置合わせ)として開いたときは使わない(表示もしない)
+        if (HomeSceneFlow.Active != null && !StepMode)
+        {
+            enabled = false;
+            return;
+        }
+
         envSetup = FindObjectOfType<HomeEnvSetup>();
         rootDir = GetTempRoot();
         // 前のプレイで消せなかった試し撮りを消す
@@ -159,7 +170,7 @@ public class HomeTestRecording : MonoBehaviour
         if (HasActiveKinects())
             BeginTest();
         else
-            lastResult = "録画PCで試し撮りしています… もう一度 Space で終了";
+            lastResult = "録画PCで撮影中";
     }
 
     private void StopEverywhere()
@@ -169,7 +180,7 @@ public class HomeTestRecording : MonoBehaviour
         StopTest();
 
         if (!HasActiveKinects())
-            lastResult = "録画PCの試し撮りを終えました(結果は下の一覧)";
+            lastResult = "終了しました";
     }
 
     private static bool HasActiveKinects()
@@ -311,6 +322,8 @@ public class HomeTestRecording : MonoBehaviour
             lastResult = $"フレームが届かないため試し撮りをやめました: {string.Join(", ", missing)}\n" +
                          "(キネクトを開けたか・他のアプリが使っていないか Console を確認)";
             Debug.LogError($"[HomeTestRecording] {lastResult}");
+            stepResult = $"✕ フレームが届きません({string.Join(", ", missing)})";
+            HomeRemoteCommands.SetReport($"試し撮り {System.DateTime.Now:HH:mm}: {stepResult}");
             ReleaseRecorders();
             state = State.Idle;
         }
@@ -382,8 +395,8 @@ public class HomeTestRecording : MonoBehaviour
             Debug.LogWarning($"[HomeTestRecording] {lastResult}");
 
         Tested = true;
-        HomeRemoteCommands.SetReport($"試し撮り {System.DateTime.Now:HH:mm:ss}: " +
-                                     (allOk ? "OK(抜けなし)" : "PC の処理が追いついていません(そのPCの画面で詳細を確認)"));
+        stepResult = allOk ? "✓ OK(抜けなし)" : "✕ 抜けあり(PCが追いついていません)";
+        HomeRemoteCommands.SetReport($"試し撮り {System.DateTime.Now:HH:mm}: {stepResult}");
 
         List<string> recorded = new List<string>();
 
@@ -516,7 +529,8 @@ public class HomeTestRecording : MonoBehaviour
         if (panelStyle == null)
         {
             panelStyle = new GUIStyle(GUI.skin.box);
-            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 16 };
+            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 20 };
+            labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold };
         }
 
         float margin = 10f;
@@ -530,12 +544,12 @@ public class HomeTestRecording : MonoBehaviour
         {
             Rect tile = new Rect(panel.x + margin + i * (tileWidth + margin), panel.y + margin, tileWidth, tileHeight);
             GUI.DrawTexture(tile, previews[i].Texture, ScaleMode.ScaleToFit);
-            GUI.Label(new Rect(tile.x + 4, tile.y + 2, 200, 22), $"Kinect {previews[i].KinectId}");
+            GUI.Label(new Rect(tile.x + 8, tile.y + 4, 200, 28), $"Kinect {previews[i].KinectId}", labelStyle);
         }
 
         float y = panel.y + tileHeight + margin * 2;
 
-        if (GUI.Button(new Rect(panel.x + margin, y, 110, 30), previewPlaying ? "一時停止" : "再生", buttonStyle))
+        if (GUI.Button(new Rect(panel.x + margin, y, 110, 36), previewPlaying ? "一時停止" : "再生", buttonStyle))
         {
             if (!previewPlaying && previewTime >= previewEnd)
                 previewTime = previewStart;
@@ -553,9 +567,9 @@ public class HomeTestRecording : MonoBehaviour
             previewPlaying = false;
         }
 
-        GUI.Label(new Rect(sliderX, y + 30, 200, 22), $"{previewTime - previewStart:F1} / {previewEnd - previewStart:F1} 秒");
+        GUI.Label(new Rect(sliderX, y + 26, 240, 28), $"{previewTime - previewStart:F1} / {previewEnd - previewStart:F1} 秒", labelStyle);
 
-        if (GUI.Button(new Rect(panel.xMax - 180 - margin, y, 180, 30), "閉じて映像を消す", buttonStyle))
+        if (GUI.Button(new Rect(panel.xMax - 180 - margin, y, 180, 36), "閉じる", buttonStyle))
             ClosePreview();
     }
 
@@ -788,44 +802,47 @@ public class HomeTestRecording : MonoBehaviour
 
         if (state == State.Opening)
         {
-            text.Append("[試し撮り] キネクトを準備中…");
+            text.Append("準備中…");
         }
         else if (state == State.Recording)
         {
             double elapsed = HomeSkeletonRecorder.ClockSeconds - recordStartClock;
             int expected = (int)(elapsed * FpsValue(cameraFps));
-            text.Append($"[試し撮り] 記録中 {elapsed:F1} 秒" + (testDurationSec > 0f ? $" / {testDurationSec:F0} 秒" : "") + $"  ({toggleKey} で終了)");
+            text.Append($"● 撮影中 {elapsed:F0} 秒" + (testDurationSec > 0f ? $" / {testDurationSec:F0} 秒" : "") + $"   {toggleKey} で終了");
 
             foreach (Unit unit in units)
             {
                 if (unit.recorder != null)
-                    text.Append($"\n  Kinect{unit.kinect.KinectId}: {unit.recorder.RawFrameCount} / 約 {expected} frames");
+                    text.Append($"\nKinect {unit.kinect.KinectId}: {unit.recorder.RawFrameCount} / {expected}");
             }
         }
         else if (IsControl)
         {
-            text.Append(remoteRunning ? $"[試し撮り] 録画PCで撮影中… {toggleKey} で終了" : $"[試し撮り] {toggleKey} で開始(全PC)");
+            text.Append(remoteRunning ? $"● 撮影中   {toggleKey} で終了" : $"{toggleKey} で開始(全PC)");
         }
         else
         {
-            text.Append("[試し撮り] 制御PCの指示を待っています");
+            text.Append("制御PCの合図を待っています");
         }
 
-        if (!string.IsNullOrEmpty(lastResult) && state == State.Idle)
-            text.Append("\n").Append(lastResult);
+        if (!string.IsNullOrEmpty(stepResult) && state == State.Idle)
+            text.Append("\n").Append(stepResult);
 
         if (IsControl)
         {
             foreach (HomeSyncStatus.ClientInfo client in HomeSyncStatus.Clients)
             {
                 if (client.IsAlive && !string.IsNullOrEmpty(client.report))
-                    text.Append($"\n{client.name}: {client.report}");
+                    text.Append($"\n{client.name}: {client.report.Replace("試し撮り ", "")}");
             }
         }
 
+        if (stepStyle == null)
+            stepStyle = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = 20, wordWrap = true, padding = new RectOffset(12, 12, 10, 10) };
+
         GUIContent content = new GUIContent(text.ToString());
-        float width = 640f;
-        float height = style.CalcHeight(content, width) + 8f;
-        GUI.Box(new Rect(10, Screen.height - height - 10, width, height), content, style);
+        float width = 560f;
+        float height = stepStyle.CalcHeight(content, width) + 8f;
+        GUI.Box(new Rect(10, Screen.height - height - 10, width, height), content, stepStyle);
     }
 }

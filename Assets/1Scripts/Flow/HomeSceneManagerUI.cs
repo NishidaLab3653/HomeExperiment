@@ -262,27 +262,27 @@ public class HomeSceneManagerUI : MonoBehaviour
             return;
 
         backgroundTexture = Solid(Background);
-        titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold, richText = true };
-        headStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = true, richText = true };
-        textStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, richText = true };
-        smallStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true, richText = true };
+        titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 28, fontStyle = FontStyle.Bold, richText = true };
+        headStyle = new GUIStyle(GUI.skin.label) { fontSize = 25, fontStyle = FontStyle.Bold, wordWrap = true, richText = true };
+        textStyle = new GUIStyle(GUI.skin.label) { fontSize = 21, wordWrap = true, richText = true };
+        smallStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, richText = true };
         smallStyle.normal.textColor = Muted;
 
         foreach (GUIStyle style in new[] { titleStyle, headStyle, textStyle })
             style.normal.textColor = new Color(0.92f, 0.94f, 0.96f);
 
-        tileStyle = FlatButton(20, 0);
+        tileStyle = FlatButton(22, 0);
         tileStyle.alignment = TextAnchor.MiddleLeft;
         tileStyle.padding = new RectOffset(18, 18, 12, 12);
-        buttonStyle = FlatButton(16, 38);
-        bigButtonStyle = FlatButton(21, 60);
+        buttonStyle = FlatButton(19, 44);
+        bigButtonStyle = FlatButton(23, 64);
         bigButtonStyle.fontStyle = FontStyle.Bold;
-        tabStyle = FlatButton(17, 44);
+        tabStyle = FlatButton(18, 48);
 
-        fieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 19, fixedHeight = 38, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(10, 10, 4, 4) };
+        fieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 21, fixedHeight = 42, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(10, 10, 4, 4) };
         panelStyle = new GUIStyle { padding = new RectOffset(18, 18, 14, 14), margin = new RectOffset(0, 0, 4, 8) };
         panelStyle.normal.background = Solid(Panel);
-        toggleStyle = new GUIStyle(GUI.skin.toggle) { fontSize = 17, wordWrap = true, richText = true };
+        toggleStyle = new GUIStyle(GUI.skin.toggle) { fontSize = 19, wordWrap = true, richText = true };
         toggleStyle.normal.textColor = textStyle.normal.textColor;
         toggleStyle.onNormal.textColor = textStyle.normal.textColor;
     }
@@ -353,7 +353,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
         float width = Screen.width / scale;
         float height = Screen.height / scale;
-        float contentWidth = Mathf.Min(900f, width - 40f);
+        float contentWidth = Mathf.Min(980f, width - 40f);
 
         GUI.DrawTexture(new Rect(0, 0, width, height), backgroundTexture);
         GUILayout.BeginArea(new Rect((width - contentWidth) / 2f, 16f, contentWidth, height - 32f));
@@ -533,7 +533,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             {
                 GUILayout.Label("制御PCのアドレス", textStyle);
                 addressInput = GUILayout.TextField(addressInput ?? "", fieldStyle);
-                Hint("空欄なら自動で探す。つながらないときだけ制御PCのIPアドレスを入れる");
+                Hint("空欄で自動。つながらないときだけIPを入れる");
             }
             else
             {
@@ -617,7 +617,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             : Colored("○ 制御PCを探しています…", Warn), headStyle);
         Hint(HomeSyncStatus.Connected ? HomeSyncStatus.ServerDescription : HomeSyncStatus.Status);
         GUILayout.Space(10);
-        GUILayout.Label("待機中です。操作は制御PCから行います。", textStyle);
+        GUILayout.Label("待機中(操作は制御PCで)", textStyle);
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(panelStyle);
@@ -642,7 +642,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         if (!any)
-            Hint(serials.Length == 0 ? "キネクトが見つかりません" : $"キネクト {serials.Length} 台(制御PCでの割り当て待ち)");
+            Hint(serials.Length == 0 ? "キネクトが見つかりません" : $"キネクト {serials.Length} 台(割り当て待ち)");
 
         if (detecting)
             Hint("キネクトを調べています…");
@@ -679,7 +679,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         if (experiments.Count == 0)
-            GUILayout.Label("まだ実験がありません。「＋ 新しく作る」から作ってください。", textStyle);
+            GUILayout.Label("実験がありません", textStyle);
 
         string current = HomeSession.Current.experimentName;
 
@@ -886,7 +886,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             GUILayout.FlexibleSpace();
         }
 
-        Hint("同期ケーブル: Master の Sync Out → Sub の Sync In。Master は1台だけ。");
+        Hint("ケーブル: Master の Sync Out → Sub の Sync In");
         NextButton(Page.Calibration);
     }
 
@@ -1086,7 +1086,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             Notify("全PCに点群の撮影を指示しました");
         }
 
-        Hint("部屋に人がいない状態で撮る。録画PCは待機の画面にしておく。");
+        Hint("部屋に人がいない状態で");
 
         HomeExperimentCatalog.KinectEnv referenceEnv = experiment?.Kinect(settings.referenceKinectId);
         bool referenceReady = referenceEnv != null && referenceEnv.hasPointCloud;
@@ -1096,7 +1096,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             HomeSceneFlow.Load(HomeSceneFlow.CalibrationRemote);
 
         if (!referenceReady)
-            Hint($"基準の Kinect {settings.referenceKinectId} の点群がまだありません。");
+            Hint($"基準の Kinect {settings.referenceKinectId} の点群がまだです");
 
         NextButton(Page.Test);
     }
@@ -1122,7 +1122,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             : "まだ置いていません", textStyle);
         GUILayout.EndVertical();
 
-        Hint("部屋と物体を動かし、Space で保存(全PCに配られる)。");
+        Hint("Space で保存(全PCに配られる)");
         GUILayout.Space(8);
 
         if (BigButton("配置を始める"))
@@ -1137,7 +1137,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         if (!anyCloud)
-            Hint("点群がまだないので、部屋は見た目で置きます。位置合わせのあとに、点群に合わせて置き直せます。");
+            Hint("点群はまだありません(位置合わせ後に置き直せます)");
 
         NextButton(Page.Kinects);
     }
@@ -1172,7 +1172,7 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         if (existing.Length > 0)
         {
-            Hint("これまでに記録した人(押すと入ります)");
+            Hint("記録済みの人");
             int chosen = Choice(Array.IndexOf(existing, subjectInput), existing, 4);
 
             if (chosen >= 0 && existing[chosen] != subjectInput)
@@ -1222,7 +1222,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             // 同じ実験対象者のデータがあるときは、確かめてから記録に移る
             GUILayout.BeginVertical(panelStyle);
             GUILayout.Label(Colored($"「{subjectInput}」のデータはすでにあります。上書きして記録しますか?", Warn), headStyle);
-            Hint("前のデータは消さずに「old_日時」の名前で残します。");
+            Hint("前のデータは old_日時 として残ります");
 
             using (new GUILayout.HorizontalScope())
             {
@@ -1247,12 +1247,12 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         if (string.IsNullOrWhiteSpace(subjectInput))
-            Hint("実験対象者の名前を入れてください。");
+            Hint("名前を入れてください");
 
         if (multi && master != null)
-            Hint($"記録の開始・終了は、Master(Kinect {master.kinectId} / {master.pcName})のPCで Space。");
+            Hint($"開始・終了: {master.pcName} で Space");
         else
-            Hint("記録のシーンで Space を押すと開始、もう一度押すと終了。");
+            Hint("開始・終了: Space");
 
         if (!here && SmallButton("録画PCを待機に戻す", GUILayout.Width(220)))
             HomeSession.RequestScene(HomeSceneFlow.RemoteMenu, settings.DisplayName);
@@ -1290,9 +1290,8 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         GUILayout.BeginVertical(panelStyle);
-        GUILayout.Label("本番と同じ設定で全PCのキネクトを動かし、フレームの抜けと映像を確かめます。", textStyle);
-        Hint("試し撮りのシーンで Space を押すと全PCで開始、もう一度押すと終了。");
-        Hint("終わると、そのPCで撮った映像が出ます。確認したら「閉じて映像を消す」(メニューに戻っても消えます)。");
+        GUILayout.Label("フレームの抜けと映像を確認", textStyle);
+        Hint("Space で開始・終了(全PC)。映像は保存されません");
         GUILayout.EndVertical();
 
         // 前回の結果
@@ -1314,14 +1313,13 @@ public class HomeSceneManagerUI : MonoBehaviour
         }
 
         if (!anyResult)
-            Hint("まだ試し撮りしていません。");
+            Hint("まだ撮っていません");
 
         GUILayout.Space(8);
 
         if (BigButton("試し撮りのシーンを開く(全PC)"))
             HomeSceneFlow.LoadEverywhere(HomeSceneFlow.TestRecording, true);
 
-        Hint("録画PCは待機の画面にしておいてください。");
         NextButton(Page.Recording);
     }
 
@@ -1332,7 +1330,7 @@ public class HomeSceneManagerUI : MonoBehaviour
     private void DrawAnalysis()
     {
         GUILayout.Label("分析", headStyle);
-        Hint("開いたシーンのインスペクターで実験・実験対象者を選びます。");
+        Hint("インスペクターで実験を選ぶ");
 
         foreach (HomeSceneFlow.SceneInfo scene in HomeSceneFlow.AnalysisScenes)
         {

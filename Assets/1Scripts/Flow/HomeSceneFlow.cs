@@ -29,52 +29,43 @@ public static class HomeSceneFlow
         }
     }
 
-    public static readonly SceneInfo Setup = new SceneInfo(SetupScene, "キャリブレーション(部屋とキネクトの位置合わせ)",
-        "各キネクトの点群が表示されるまで待つ(基準キネクトは保存済みの点群を使うこともある)",
-        "点群が部屋に重なるよう、画面のボタンで位置合わせ(ICP)する",
-        "合ったら Space キーで保存する(このPCのキネクトの位置・点群。部屋と物体は保存しない)",
-        "終わったら「メニューに戻る」");
+    public static readonly SceneInfo Setup = new SceneInfo(SetupScene, "位置合わせ",
+        "点群を合わせる(ICP)",
+        "Space で保存");
 
     // 試し撮り: シーン0で、本番と同じ設定でキネクトを動かしてフレームの抜けを確かめる。撮った映像は確認後に消す
     public static readonly SceneInfo TestRecording = new SceneInfo(SetupScene, "試し撮り",
-        "Space で開始、もう一度 Space で終了(制御PCで押すと録画PCも同じように動く)",
-        "終わると結果と映像が出る(映像はそのPCで撮った分だけ)",
-        "撮った映像は保存しない(次の試し撮り・メニューに戻るときに消す)",
-        "終わったら「メニューに戻る」");
+        "Space で開始・終了(全PC)",
+        "終わると映像が出る",
+        "映像は保存されません");
 
     // 制御PCのキャリブレーション。各PCが撮って送ってきた点群を、このPCでまとめて位置合わせする(キネクトは開かない)
     public static readonly SceneInfo CalibrationRemote = new SceneInfo(SetupScene, "位置合わせ",
-        "撮った点群が表示されるまで待つ",
-        "ずれているキネクトは、シーンビューでおおまかに動かしてから ICP のボタンで合わせる",
-        "合ったら Space で保存(全PCに配られる)",
-        "終わったら「メニューに戻る」");
+        "ずれたキネクトをシーンビューで大まかに動かす",
+        "ICP ボタンで合わせる",
+        "Space で保存(全PCに配る)");
 
     // 同じシーン0を「部屋と物体の配置」に使う。このときはキネクトの位置を保存せず、部屋と物体だけを保存する
-    public static readonly SceneInfo RoomPlacement = new SceneInfo(SetupScene, "部屋と物体の配置",
-        "保存済みのキネクトの点群が表示されるまで待つ(録画PCで位置合わせしたもの)",
-        "部屋のモデルと物体を、点群に重なるよう動かす(RoomObjects の下。物体は部屋のモデルの下に置く)",
-        "合ったら Space キーで保存する(部屋と物体だけ。全PCに配られる)。直して何度でも保存し直せる",
-        "再生を止めると動かした分は消えるので、シーンにも同じ配置を残す(Transform の Copy Component → 再生後に Paste)",
-        "終わったら「メニューに戻る」");
+    public static readonly SceneInfo RoomPlacement = new SceneInfo(SetupScene, "部屋の配置",
+        "部屋と物体を動かす",
+        "Space で保存(全PCに配る)",
+        "シーンにも残すなら Transform をコピー");
 
-    public static readonly SceneInfo Recording = new SceneInfo(RecordingScene, "記録(このPCのキネクトだけ)",
-        "左上の表示でキネクトが「準備完了」になるまで待つ",
-        "Space キーで記録開始、もう一度 Space キーで終了して保存する",
-        "終わったら「メニューに戻る」(記録中は戻れない)");
+    public static readonly SceneInfo Recording = new SceneInfo(RecordingScene, "記録",
+        "「準備完了」を待つ",
+        "Space で開始・終了");
 
-    public static readonly SceneInfo RecordingMulti = new SceneInfo(RecordingMultiScene, "記録(複数のPCで同時に)",
-        "全PCで、左上の表示でキネクトが「準備完了」になるまで待つ",
-        "Master のキネクトをつないだPCで Space キーを押すと、全PCの記録が始まる",
-        "Master のPCでもう一度 Space キーで終了(他のPCは数秒後に自動で終了・保存)",
-        "終わったら「メニューに戻る」(記録中は戻れない)");
+    public static readonly SceneInfo RecordingMulti = new SceneInfo(RecordingMultiScene, "記録(全PC)",
+        "全PCの「準備完了」を待つ",
+        "Master のPCで Space:開始・終了");
 
     public static readonly List<SceneInfo> AnalysisScenes = new List<SceneInfo>
     {
-        new SceneInfo("Assets/0Scenes/2Analysis/2HeadDirViewer.unity", "骨格の再生", "インスペクターで実験・実験対象者を選んで確認する"),
-        new SceneInfo("Assets/0Scenes/2Analysis/3HeadDirFilter.unity", "骨格の統合(フィルタ)", "インスペクターで実験・実験対象者を選んで実行する"),
-        new SceneInfo("Assets/0Scenes/2Analysis/4GazeAnalyze.unity", "視線の解析", "インスペクターで実験・実験対象者・骨格を選んで実行する"),
-        new SceneInfo("Assets/0Scenes/2Analysis/5GazeExport.unity", "解析結果の書き出し", "インスペクターで実験・実験対象者・骨格を選んで実行する"),
-        new SceneInfo("Assets/0Scenes/2Analysis/6ArrivalCheck.unity", "到達の確認", "インスペクターで実験・実験対象者を選んで確認する"),
+        new SceneInfo("Assets/0Scenes/2Analysis/2HeadDirViewer.unity", "骨格の再生", "インスペクターで実験を選ぶ"),
+        new SceneInfo("Assets/0Scenes/2Analysis/3HeadDirFilter.unity", "骨格の統合(フィルタ)", "インスペクターで実験を選ぶ"),
+        new SceneInfo("Assets/0Scenes/2Analysis/4GazeAnalyze.unity", "視線の解析", "インスペクターで実験を選ぶ"),
+        new SceneInfo("Assets/0Scenes/2Analysis/5GazeExport.unity", "解析結果の書き出し", "インスペクターで実験を選ぶ"),
+        new SceneInfo("Assets/0Scenes/2Analysis/6ArrivalCheck.unity", "到達の確認", "インスペクターで実験を選ぶ"),
     };
 
     // シーンマネージャーから開いたシーン(シーンを直接再生したときは null)
@@ -171,6 +162,7 @@ public class HomeSceneFlowOverlay : MonoBehaviour
     private GUIStyle boxStyle;
     private GUIStyle titleStyle;
     private GUIStyle textStyle;
+    private GUIStyle buttonStyle;
 
     public static void Show(HomeSceneFlow.SceneInfo scene)
     {
@@ -199,13 +191,13 @@ public class HomeSceneFlowOverlay : MonoBehaviour
         foreach (HomeSkeletonRecordingController controller in FindObjectsOfType<HomeSkeletonRecordingController>())
         {
             if (controller.IsRecording)
-                return "記録中は戻れません。Space キーで記録を終了してください。";
+                return "記録中は戻れません(Space で終了)";
         }
 
         foreach (HomeTestRecording test in FindObjectsOfType<HomeTestRecording>())
         {
             if (test.IsRecording)
-                return "試し撮り中は戻れません。Space キーで試し撮りを終了してください。";
+                return "試し撮り中は戻れません(Space で終了)";
         }
 
         return null;
@@ -219,11 +211,12 @@ public class HomeSceneFlowOverlay : MonoBehaviour
         if (boxStyle == null)
         {
             boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(12, 12, 10, 10) };
-            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, wordWrap = true };
-            textStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
+            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = true };
+            textStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true };
+            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 18 };
         }
 
-        const float width = 380f;
+        const float width = 420f;
         GUILayout.BeginArea(new Rect(Screen.width - width - 10, 10, width, Screen.height - 20));
         GUILayout.BeginVertical(boxStyle);
 
@@ -231,7 +224,7 @@ public class HomeSceneFlowOverlay : MonoBehaviour
         {
             GUILayout.Label(scene.title, titleStyle);
 
-            if (GUILayout.Button(collapsed ? "▼" : "▲", GUILayout.Width(28)))
+            if (GUILayout.Button(collapsed ? "▼" : "▲", buttonStyle, GUILayout.Width(36)))
                 collapsed = !collapsed;
         }
 
@@ -242,13 +235,16 @@ public class HomeSceneFlowOverlay : MonoBehaviour
 
             HomeSessionData session = HomeSession.Current;
             GUILayout.Space(4);
-            GUILayout.Label($"実験: {Show(session.experimentName)}   実験対象者: {Show(session.subjectName)}", textStyle);
+            GUILayout.Label($"実験: {Show(session.experimentName)}", textStyle);
+
+            if (!string.IsNullOrWhiteSpace(session.subjectName) && (scene == HomeSceneFlow.Recording || scene == HomeSceneFlow.RecordingMulti))
+                GUILayout.Label($"実験対象者: {session.subjectName}", textStyle);
         }
 
         string busy = BusyReason();
         GUI.enabled = busy == null;
 
-        if (GUILayout.Button("メニューに戻る", GUILayout.Height(32)))
+        if (GUILayout.Button("メニューに戻る", buttonStyle, GUILayout.Height(40)))
             HomeSceneFlow.ReturnToMenu();
 
         GUI.enabled = true;
