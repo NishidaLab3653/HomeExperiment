@@ -636,7 +636,9 @@ public class HomeSceneManagerUI : MonoBehaviour
                 continue;
 
             any = true;
-            bool found = !string.IsNullOrEmpty(a.serialNumber) && Array.IndexOf(serials, a.serialNumber) >= 0;
+            // どの個体かは問わない: 割り当てのシリアル番号が見つかるか、その deviceIndex のキネクトがつながっていれば OK
+            bool found = (!string.IsNullOrEmpty(a.serialNumber) && Array.IndexOf(serials, a.serialNumber) >= 0)
+                         || (a.deviceIndex >= 0 && a.deviceIndex < serials.Length);
             GUILayout.Label($"Kinect {a.kinectId}  {SyncModeName(a.syncMode)}  " +
                             (found ? Colored("✓ 接続", Good) : Colored("✕ 見つかりません", Bad)), textStyle);
         }
@@ -950,6 +952,13 @@ public class HomeSceneManagerUI : MonoBehaviour
         else
         {
             int serialIndex = !string.IsNullOrEmpty(entry.serialNumber) ? Array.IndexOf(pc.serials, entry.serialNumber) : -1;
+
+            // 前の実験で選んだキネクトが今はつながっていない(別の個体に替えた)ときは、選び直しにする
+            if (serialIndex < 0 && !string.IsNullOrEmpty(entry.serialNumber) && Array.Exists(pc.serials, s => !string.IsNullOrEmpty(s)))
+            {
+                entry.serialNumber = "";
+                assignmentDirty = true;
+            }
 
             // そのPCで空いているキネクトが1台だけなら、自動で選ぶ
             if (serialIndex < 0)

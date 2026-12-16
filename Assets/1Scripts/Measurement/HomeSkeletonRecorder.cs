@@ -72,8 +72,6 @@ public class HomeSkeletonRecorder : MonoBehaviour
     public HomeKinect Kinect => kinect != null ? kinect : (kinect = GetComponent<HomeKinect>());
     public bool IsReady { get; private set; }
 
-    // シーン0で保存したシリアル番号と、開いたキネクトのシリアル番号が違う
-    public bool SerialMismatch { get; private set; }
     public int LatestBodyCount => latestBodyCount;
 
     private volatile bool camerasRunning;
@@ -143,15 +141,12 @@ public class HomeSkeletonRecorder : MonoBehaviour
             return;
         }
 
-        // シーン0で位置を合わせたキネクトと別の個体が同じ deviceIndex に来ていないか(USBのつなぎ直しなどで入れ替わる)
+        // どの個体を使うかは問わない(シーン0と違うシリアル番号でもそのまま記録する)。参考としてログにだけ残す
         string savedSerial = Kinect.SavedSerialNumber;
 
         if (!string.IsNullOrEmpty(savedSerial) && savedSerial != device.SerialNum)
-        {
-            SerialMismatch = true;
-            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId} (device {deviceIndex}): シリアル番号がシーン0と違います " +
-                           $"(シーン0: {savedSerial}, 今: {device.SerialNum})。deviceIndex を入れ替えるか、シーン0で位置を合わせ直してください。");
-        }
+            Debug.Log($"[HomeSkeletonRecorder] Kinect{KinectId} (device {deviceIndex}): シーン0とは別の個体です " +
+                      $"(シーン0: {savedSerial}, 今: {device.SerialNum})");
 
         running = true;
         worker = new Thread(CaptureLoop) { IsBackground = true, Name = $"HomeSkeletonRecorder_{KinectId}" };

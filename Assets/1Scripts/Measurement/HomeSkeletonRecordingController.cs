@@ -386,9 +386,6 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
             string state = !recorder.IsReady ? "未接続" :
                 isRecording && recordSkeleton ? $"{recorder.RecordedFrameCount} frames" : "準備完了";
 
-            if (recorder.SerialMismatch)
-                state += " / シリアル番号がシーン0と違う";
-
             if (recorder.recordRawMkv && isRecording)
                 state += recorder.IsRecordingRaw ? $" / MKV {recorder.RawFrameCount} frames" : " / MKV 停止(エラー)";
             else if (recorder.recordRawMkv)
