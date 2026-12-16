@@ -1,0 +1,46 @@
+{
+    "experimentName": "20261216西田研401",
+    "savedAt": "2026-12-16 16:37:22",
+    "objects": [
+        {
+            "name": "mesh",
+            "group": "",
+            "sourceType": "Mesh",
+            "assetGuid": "",
+            "assetPath": "",
+            "meshAssetGuid": "b1cf8ee7425a53c47aff7ee16e6f6520",
+            "meshAssetPath": "Assets/Models/Rooms/20260317KidsRoom/20260317KidsRoom.obj",
+            "meshLocalId": -8670151273213183110,
+            "meshFile": "",
+            "position": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "rotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": 1.0
+            },
+            "scale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "materials": [
+                {
+                    "assetGuid": "b1cf8ee7425a53c47aff7ee16e6f6520",
+                    "assetPath": "Assets/Models/Rooms/20260317KidsRoom/20260317KidsRoom.obj",
+                    "localId": 3758952881610933197,
+                    "color": {
+                        "r": 1.0,
+                        "g": 1.0,
+                        "b": 1.0,
+                        "a": 1.0
+                    }
+                }
+            ]
+        }
+    ]
+}
