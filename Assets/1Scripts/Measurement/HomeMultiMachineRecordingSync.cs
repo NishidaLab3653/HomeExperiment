@@ -279,9 +279,31 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
         else if (last < 0 || now - last > syncCableStopTimeoutSec)
         {
             controller.StopAndSave();
-            lastAutoStopClock = now;
-            SetStatus($"フレームが {syncCableStopTimeoutSec} 秒届かないので記録を終了しました");
+            lastAutoStopClock = HomeSkeletonRecorder.ClockSeconds;
+            RearmSubordinates();
+            SetStatus($"フレームが {syncCableStopTimeoutSec} 秒届かないので記録を終了しました(次の Master の開始を待ちます)");
         }
+    }
+
+    // Sync Cable の Follower: 記録を終えたら Subordinate のキネクトのカメラを止めて動かし直し、次の Master の開始を待つ状態にする。
+    // Azure Kinect は「Subordinate を先に動かしてから Master を動かす」決まりで、Master が止まって動き直したときに
+    // 動かしっぱなしの Subordinate へはフレームが来ないことがある(2回目以降の記録が始まらない)。
+    private void RearmSubordinates()
+    {
+        if (trigger != Trigger.SyncCable || isMaster)
+            return;
+
+        foreach (HomeSkeletonRecorder recorder in GetActiveRecorders(WiredSyncMode.Subordinate))
+        {
+            if (!recorder.IsReady)
+                continue;
+
+            recorder.StopCameras();
+            recorder.StartCameras();
+        }
+
+        // 止めた・動かし直した直後に残りのフレームが届いても、それで記録を始めないようにする
+        lastAutoStopClock = HomeSkeletonRecorder.ClockSeconds;
     }
 
     // HomeSkeletonRecordingController.Update() (同じ toggleKey を見て Start/Stop する) が
@@ -520,6 +542,7 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
                 {
                     lastAutoStopClock = HomeSkeletonRecorder.ClockSeconds;
                     waitForFramesToStop = true;
+                    RearmSubordinates();
                 }
 
                 SetStatus($"{remote.Address} からの終了信号を受信しました");

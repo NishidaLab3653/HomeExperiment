@@ -1950,7 +1950,7 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeShare
             pair.Value.SetIsOnWithoutNotify(selectedPersonIds.Count > 0 && ContainsAll(selectedPersonIds, pair.Key.ids));
 
         if (personHeaderText != null)
-            personHeaderText.text = $"Heat Map : {GetDisplayPersonsLabel()}";
+            HomeUIText.Set(personHeaderText, $"Heat Map : {GetDisplayPersonsLabel()}");
     }
 
     private static bool ContainsAll(ICollection<int> set, int[] ids)
@@ -2138,7 +2138,7 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeShare
             pair.Value.SetIsOnWithoutNotify(pair.Key == skeletonPersonId);
 
         if (skeletonHeaderText != null)
-            skeletonHeaderText.text = $"Skeleton : {SkeletonLabel}";
+            HomeUIText.Set(skeletonHeaderText, $"Skeleton : {SkeletonLabel}");
     }
 
     // ------------------------------------------------------------
@@ -2420,7 +2420,7 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeShare
 
         text = CreateText("Label", rect, TextAlignmentOptions.Center);
         SetStretch(text.rectTransform, new Vector2(4f, 0f), new Vector2(-4f, 0f));
-        text.text = label;
+        HomeUIText.Set(text, label);
         text.color = textColor;
         text.fontStyle = FontStyles.Bold;
 
@@ -2497,7 +2497,7 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeShare
 
         TMP_Text text = CreateText("Label", row, TextAlignmentOptions.MidlineLeft);
         SetStretch(text.rectTransform, new Vector2(38f, 0f), new Vector2(-10f, 0f));
-        text.text = label;
+        HomeUIText.Set(text, label);
 
         Toggle toggle = row.gameObject.AddComponent<Toggle>();
         toggle.targetGraphic = boxImage;
@@ -2882,10 +2882,9 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeShare
             string heatRange = cache == null
                 ? $"Heat : preparing {buildProgress * 100f:F0}% (heat map appears when ready)"
                 : $"Heat Range : {windowStart:F1} - {windowEnd:F1} s ({nextSample - analyzedStart} frames)";
-            frameText.text =
-                $"{subjectName} ({OutputName})  Time : {playbackTime:F1} / {duration:F1} s\n" +
+            HomeUIText.Set(frameText, $"{subjectName} ({OutputName})  Time : {playbackTime:F1} / {duration:F1} s\n" +
                 $"{heatRange}\n" +
-                $"Heat Map : {GetDisplayPersonsLabel()} ({heatMapDisplay}{(normalizeHeat ? ", Normalized" : "")})  Skeleton : {SkeletonLabel}";
+                $"Heat Map : {GetDisplayPersonsLabel()} ({heatMapDisplay}{(normalizeHeat ? ", Normalized" : "")})  Skeleton : {SkeletonLabel}");
         }
 
         if (scoreText == null)
@@ -2920,7 +2919,7 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeShare
         text.AppendLine($"  No Target : {noTargetFrames} ({noTargetSeconds:F1} s)");
         text.AppendLine($"  No Data : {noDataFrames}");
 
-        scoreText.text = text.ToString();
+        HomeUIText.Set(scoreText, text.ToString());
     }
 
     // ------------------------------------------------------------

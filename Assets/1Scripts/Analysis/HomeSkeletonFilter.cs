@@ -1076,7 +1076,7 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider, IHomeSha
             }
         }
 
-        frameText.text = text.ToString();
+        HomeUIText.Set(frameText, text.ToString());
     }
 
     // ------------------------------------------------------------
@@ -1274,7 +1274,7 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider, IHomeSha
             pair.Value.SetIsOnWithoutNotify(IsSkeletonUnit(pair.Key));
 
         if (skeletonHeaderText != null)
-            skeletonHeaderText.text = $"Skeleton : {skeletonLabel}";
+            HomeUIText.Set(skeletonHeaderText, $"Skeleton : {skeletonLabel}");
     }
 
     //   [Skeleton : All  v]
@@ -1511,7 +1511,7 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider, IHomeSha
 
         TMP_Text text = CreateText("Label", line, TextAlignmentOptions.MidlineLeft);
         SetStretch(text.rectTransform, new Vector2(10f, 0f), new Vector2(-10f - rightMargin, 0f));
-        text.text = label;
+        HomeUIText.Set(text, label);
         return line;
     }
 
@@ -1615,7 +1615,7 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider, IHomeSha
 
         text = CreateText("Label", rect, TextAlignmentOptions.Center);
         SetStretch(text.rectTransform, new Vector2(4f, 0f), new Vector2(-4f, 0f));
-        text.text = label;
+        HomeUIText.Set(text, label);
         text.color = textColor;
         text.fontStyle = FontStyles.Bold;
 
@@ -1691,7 +1691,7 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider, IHomeSha
 
         TMP_Text text = CreateText("Label", row, TextAlignmentOptions.MidlineLeft);
         SetStretch(text.rectTransform, new Vector2(38f, 0f), new Vector2(-10f, 0f));
-        text.text = label;
+        HomeUIText.Set(text, label);
 
         Toggle toggle = row.gameObject.AddComponent<Toggle>();
         toggle.targetGraphic = boxImage;

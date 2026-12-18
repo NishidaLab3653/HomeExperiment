@@ -243,7 +243,7 @@ public class HomeSkeletonPlayer : MonoBehaviour, IHomeDataRootProvider, IHomeSha
         foreach (Track track in tracks)
             text.Append($"\nKinect{track.source.kinectId} : {track.shownIndex + 1} / {track.source.frames.Count}");
 
-        frameText.text = text.ToString();
+        HomeUIText.Set(frameText, text.ToString());
     }
 
     private class Track
