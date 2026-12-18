@@ -98,6 +98,9 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
     // false にすると toggleKey で開始/終了しない(HomeMultiMachineRecordingSync の Follower は Master の信号だけで動く)
     public bool KeyInputEnabled { get; set; } = true;
 
+    // スマホのリモコンで開始/終了したフレーム(HomeMultiMachineRecordingSync が Space キーと同じように他マシンへ伝えるため)
+    public int RemoteToggleFrame { get; private set; } = -1;
+
     private void Awake()
     {
         env = GetComponent<HomeEnvLoader>();
@@ -134,8 +137,38 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
     }
 #endif
 
+    private void Start()
+    {
+        // シーンを開く前に出ていたスマホの指示は行わない
+        HomeRemoteCommands.SkipOldRecordCommands();
+    }
+
     private void Update()
     {
+        // スマホのリモコン(制御PC経由)からの開始/終了。Space キーと同じく、キー入力を受け付けるPC(Master)だけが行う。
+        // 「開始」は記録していないときだけ、「終了」は記録中だけ行う(押し間違い・届くのが遅れた指示で逆の操作をしない)
+        if (KeyInputEnabled && HomeRemoteCommands.TakeRecordCommand(out string command))
+        {
+            if (command == "start" && !isRecording)
+            {
+                Debug.Log("[HomeSkeletonRecordingController] スマホのリモコンから記録を開始します。");
+                RemoteToggleFrame = Time.frameCount;
+                StartRecording();
+            }
+            else if (command == "stop" && isRecording)
+            {
+                Debug.Log("[HomeSkeletonRecordingController] スマホのリモコンから記録を終了します。");
+                RemoteToggleFrame = Time.frameCount;
+                StopAndSave();
+            }
+            else
+            {
+                Debug.Log($"[HomeSkeletonRecordingController] スマホのリモコンの指示 {command} は今の状態({(isRecording ? "記録中" : "記録していない")})では行いません。");
+            }
+
+            return;
+        }
+
         if (!KeyInputEnabled || !Input.GetKeyDown(toggleKey))
             return;
 

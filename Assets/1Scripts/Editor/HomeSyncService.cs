@@ -79,6 +79,11 @@ public static class HomeSyncService
                 HomeSyncStatus.Error = server.Error;
                 server = null;
             }
+            else
+            {
+                // スマホから記録の開始・終了をするためのページ
+                HomePhoneRemote.Start();
+            }
         }
         else
         {
@@ -89,6 +94,7 @@ public static class HomeSyncService
 
     public static void Stop()
     {
+        HomePhoneRemote.Stop();
         server?.Stop();
         client?.Stop();
         server = null;
@@ -167,6 +173,9 @@ public static class HomeSyncService
                 skeletonReport = c.skeletonReport, recordingStatus = c.recordingStatus, lastSeen = c.lastSeen
             });
             Drain(server.Logs);
+
+            // スマホのリモコン: 全PCの状態をまとめて渡し、届いた開始・終了の指示を出す
+            HomePhoneRemote.Tick();
         }
 
         if (client != null)

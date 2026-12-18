@@ -36,6 +36,11 @@ public static class HomeSyncStatus
     // 制御PC: つながっている録画PC
     public static List<ClientInfo> Clients = new List<ClientInfo>();
 
+    // 制御PC: スマホのリモコン(HomePhoneRemote)を開くアドレスとコード
+    public static string PhoneUrl = "";
+    public static string PhoneKey = "";
+    public static string PhoneError = "";
+
     // 最近のログ(新しいものが後ろ)
     public static readonly List<string> Logs = new List<string>();
 

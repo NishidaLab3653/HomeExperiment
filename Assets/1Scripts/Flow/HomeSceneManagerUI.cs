@@ -1367,6 +1367,13 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         Hint("録画PCの状態は2秒ごとに届きます。記録中にキネクトの映像が3秒止まる・Unity が8秒応答しない・PC が10秒応答しないと ✕ になり、下に時刻が残ります");
 
+        // スマホのリモコン(制御PCだけ)
+        if (!string.IsNullOrEmpty(HomeSyncStatus.PhoneError))
+            GUILayout.Label(Colored(HomeSyncStatus.PhoneError, Bad), smallStyle);
+        else if (!string.IsNullOrEmpty(HomeSyncStatus.PhoneUrl))
+            GUILayout.Label($"📱 スマホのリモコン(記録の開始・終了): <b>{HomeSyncStatus.PhoneUrl}</b>  コード <b>{HomeSyncStatus.PhoneKey}</b>\n" +
+                            "   同じ Wi-Fi のスマホのブラウザで開く。記録のシーン(全PCで記録)で、全キネクトが準備完了になると開始を押せます", smallStyle);
+
         List<string> incidents = HomeKinectReadiness.RecentIncidents(8);
 
         if (incidents.Count > 0)

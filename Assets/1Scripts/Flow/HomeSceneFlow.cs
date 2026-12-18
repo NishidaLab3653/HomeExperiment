@@ -296,6 +296,10 @@ public class HomeSceneFlowOverlay : MonoBehaviour
         // 記録中に起きた問題(時刻つき)
         foreach (string line in HomeKinectReadiness.RecentIncidents(5))
             GUILayout.Label($"<size=14><color={(line.Contains("⚠") ? "#F85149" : "#8B949E")}>{line}</color></size>", textStyle);
+
+        // スマホのリモコンのアドレス(制御PCだけ)
+        if (!string.IsNullOrEmpty(HomeSyncStatus.PhoneUrl))
+            GUILayout.Label($"<size=14><color=#8B949E>📱 スマホ: {HomeSyncStatus.PhoneUrl}  コード {HomeSyncStatus.PhoneKey}</color></size>", textStyle);
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "(未設定)" : value;

@@ -319,7 +319,7 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
             return;
         }
 
-        if (!isMaster || !Input.GetKeyDown(toggleKey))
+        if (!isMaster || !(Input.GetKeyDown(toggleKey) || controller.RemoteToggleFrame == Time.frameCount))
             return;
 
         if (controller.IsRecording)

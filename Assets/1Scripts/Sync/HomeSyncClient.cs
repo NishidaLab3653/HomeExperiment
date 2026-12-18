@@ -154,7 +154,8 @@ public class HomeSyncClient
 
         if (remote.revision != local.revision || remote.experimentName != local.experimentName || remote.subjectName != local.subjectName ||
             remote.captureRequestId != local.captureRequestId || remote.sceneRequestId != local.sceneRequestId ||
-            remote.testCommandId != local.testCommandId || remote.skeletonRequestId != local.skeletonRequestId)
+            remote.testCommandId != local.testCommandId || remote.recordCommandId != local.recordCommandId ||
+            remote.skeletonRequestId != local.skeletonRequestId)
         {
             HomeSyncPaths.WriteJson(HomeSyncPaths.SessionPath, remote);
             Log($"セッションを受け取りました: 実験 {Show(remote.experimentName)} / 実験対象者 {Show(remote.subjectName)}");

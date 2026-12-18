@@ -19,6 +19,7 @@ public static class HomeRemoteCommands
         public long handledCaptureId = -1;
         public long handledSceneId = -1;
         public long handledTestId = -1;
+        public long handledRecordId = -1;
     }
 
     private static State state;
@@ -44,7 +45,7 @@ public static class HomeRemoteCommands
         if (state == null)
         {
             HomeSessionData session = HomeSession.Current;
-            state = new State { handledCaptureId = session.captureRequestId, handledSceneId = session.sceneRequestId, handledTestId = session.testCommandId };
+            state = new State { handledCaptureId = session.captureRequestId, handledSceneId = session.sceneRequestId, handledTestId = session.testCommandId, handledRecordId = session.recordCommandId };
             SaveState();
         }
 
@@ -106,6 +107,31 @@ public static class HomeRemoteCommands
     public static void SkipOldTestCommands()
     {
         Load().handledTestId = HomeSession.Current.testCommandId;
+        SaveState();
+    }
+
+    // ------------------------------------------------------------
+    // 記録の開始・終了(スマホのリモコンから)
+    // ------------------------------------------------------------
+
+    // まだ行っていない記録の指示があれば、済んだことにしてその内容("start" / "stop")を返す
+    public static bool TakeRecordCommand(out string command)
+    {
+        HomeSessionData session = HomeSession.Current;
+        command = session.recordCommand ?? "";
+
+        if (session.recordCommandId <= Load().handledRecordId)
+            return false;
+
+        state.handledRecordId = session.recordCommandId;
+        SaveState();
+        return true;
+    }
+
+    // 記録のシーンを開いたとき、それより前に出ていた指示は行わない(前の指示でいきなり記録を始めないため)
+    public static void SkipOldRecordCommands()
+    {
+        Load().handledRecordId = HomeSession.Current.recordCommandId;
         SaveState();
     }
 
