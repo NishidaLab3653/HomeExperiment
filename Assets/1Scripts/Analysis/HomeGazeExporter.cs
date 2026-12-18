@@ -29,7 +29,7 @@ using UnityEngine;
 //
 // 操作: 再生するとすぐに書き出す(Export On Start)。画面左上の Export ボタン・インスペクターの「Export」でも書き出せる。
 [RequireComponent(typeof(HomeEnvLoader))]
-public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider
+public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider, IHomeSharedSessionUser
 {
     [Header("Data Location")]
     [Tooltip("データのルートフォルダ。<ここ>/<実験の名前>/Skeleton/<実験対象者>/ から人物ごとの骨格を読み、Analysis/Export/ に書き出す。\n" +
@@ -41,6 +41,9 @@ public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider
     [Header("Subject")]
     [HomeExperimentFolder(HomeExperimentFolderAttribute.Kind.Subject)]
     [SerializeField] private string subjectName = "";
+    [Tooltip("オンにすると、シーンマネージャー(同期)を使っているPCでは、上の Data Root Directory・実験対象者と HomeEnvLoader の実験の名前の代わりに\n" +
+             "シーンマネージャーの分析ページで選んだ実験・実験対象者と、このPCのデータの場所を使う。同期を使っていないPCではインスペクターの値を使う。")]
+    [SerializeField] private bool useSharedSession = true;
 
     [Header("Skeleton (シーン4と同じ)")]
     [SerializeField] private HomeGazeAnalyzer.SkeletonSource skeletonSource = HomeGazeAnalyzer.SkeletonSource.Filtered;
@@ -111,7 +114,8 @@ public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider
     private readonly Dictionary<int, string> personNames = new Dictionary<int, string>();
     private string status = "";
 
-    public string DataRootDirectory => dataRootDirectory;
+    public string DataRootDirectory => HomeSharedSession.DataRootDirectory(useSharedSession, dataRootDirectory);
+    public bool UseSharedSession => useSharedSession;
 
     private string SourceName =>
         skeletonSource == HomeGazeAnalyzer.SkeletonSource.Filtered ? $"filtered_{filteredMode}{VariantSuffix}" :
@@ -127,6 +131,13 @@ public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider
     private void Awake()
     {
         env = GetComponent<HomeEnvLoader>();
+
+        // シーンマネージャーで選んだ実験対象者・このPCのデータの場所を使う(このあとはインスペクターの値の代わりにこれを使う)
+        if (HomeSharedSession.IsActive(useSharedSession))
+        {
+            dataRootDirectory = HomeSharedSession.DataRootDirectory(true, dataRootDirectory);
+            subjectName = HomeSharedSession.SubjectName(true, subjectName);
+        }
     }
 
     private void Start()

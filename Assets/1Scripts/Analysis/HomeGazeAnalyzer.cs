@@ -34,7 +34,7 @@ using UnityEngine.UI;
 //                         押した時点で一度だけ計算する。もう一度押す・再生する・人物や時間範囲を変えると元の表示
 //                         (maxHeatDisplay 基準)に戻るので、正規化し直すときはもう一度押す
 [RequireComponent(typeof(HomeEnvLoader))]
-public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider
+public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider, IHomeSharedSessionUser
 {
     public enum SkeletonSource
     {
@@ -86,6 +86,9 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider
     [Header("Subject")]
     [HomeExperimentFolder(HomeExperimentFolderAttribute.Kind.Subject)]
     [SerializeField] private string subjectName = "";
+    [Tooltip("オンにすると、シーンマネージャー(同期)を使っているPCでは、上の Data Root Directory・実験対象者と HomeEnvLoader の実験の名前の代わりに\n" +
+             "シーンマネージャーの分析ページで選んだ実験・実験対象者と、このPCのデータの場所を使う。同期を使っていないPCではインスペクターの値を使う。")]
+    [SerializeField] private bool useSharedSession = true;
 
     [Header("Skeleton")]
     [SerializeField] private SkeletonSource skeletonSource = SkeletonSource.Filtered;
@@ -192,7 +195,8 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider
 
     private HomeEnvLoader env;
 
-    public string DataRootDirectory => dataRootDirectory;
+    public string DataRootDirectory => HomeSharedSession.DataRootDirectory(useSharedSession, dataRootDirectory);
+    public bool UseSharedSession => useSharedSession;
     private readonly List<Sample> samples = new List<Sample>();
     private readonly List<HeatMesh> heatMeshes = new List<HeatMesh>();
     private readonly HashSet<MeshFilter> overlayFilters = new HashSet<MeshFilter>();
@@ -294,6 +298,13 @@ public class HomeGazeAnalyzer : MonoBehaviour, IHomeDataRootProvider
     private void Awake()
     {
         env = GetComponent<HomeEnvLoader>();
+
+        // シーンマネージャーで選んだ実験対象者・このPCのデータの場所を使う(このあとはインスペクターの値の代わりにこれを使う)
+        if (HomeSharedSession.IsActive(useSharedSession))
+        {
+            dataRootDirectory = HomeSharedSession.DataRootDirectory(true, dataRootDirectory);
+            subjectName = HomeSharedSession.SubjectName(true, subjectName);
+        }
     }
 
     private void Start()

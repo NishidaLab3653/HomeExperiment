@@ -69,12 +69,12 @@ public static class HomeSceneFlow
         "右上の Groups で同じ人をまとめる",
         "Save grouped で保存");
 
-    // 分析ページの「その他の分析」
+    // 分析ページの「その他の分析」(シーン2・3と同じく、分析ページで選んだ実験・実験対象者とこのPCのデータの場所を使う)
     public static readonly List<SceneInfo> AnalysisScenes = new List<SceneInfo>
     {
-        new SceneInfo("Assets/0Scenes/2Analysis/4GazeAnalyze.unity", "視線の解析", "インスペクターで実験を選ぶ"),
-        new SceneInfo("Assets/0Scenes/2Analysis/5GazeExport.unity", "解析結果の書き出し", "インスペクターで実験を選ぶ"),
-        new SceneInfo("Assets/0Scenes/2Analysis/6ArrivalCheck.unity", "到達の確認", "インスペクターで実験を選ぶ"),
+        new SceneInfo("Assets/0Scenes/2Analysis/4GazeAnalyze.unity", "視線の解析", "分析ページで選んだ実験・対象者を使う"),
+        new SceneInfo("Assets/0Scenes/2Analysis/5GazeExport.unity", "解析結果の書き出し", "分析ページで選んだ実験・対象者を使う"),
+        new SceneInfo("Assets/0Scenes/2Analysis/6ArrivalCheck.unity", "到達の確認", "分析ページで選んだ実験・対象者を使う"),
     };
 
     // シーンマネージャーから開いたシーン(シーンを直接再生したときは null)

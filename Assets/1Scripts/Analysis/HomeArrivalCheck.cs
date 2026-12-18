@@ -33,7 +33,7 @@ using UnityEngine;
 //   arrivals.csv            … 全候補と、条件ごとの値・採用したか・理由・○×
 //   arrival_labels.csv      … ○ / × のラベル
 [RequireComponent(typeof(HomeEnvLoader))]
-public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider
+public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider, IHomeSharedSessionUser
 {
     public enum Trigger
     {
@@ -122,6 +122,9 @@ public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider
     [Header("Subject")]
     [HomeExperimentFolder(HomeExperimentFolderAttribute.Kind.Subject)]
     [SerializeField] private string subjectName = "";
+    [Tooltip("オンにすると、シーンマネージャー(同期)を使っているPCでは、上の Data Root Directory・実験対象者と HomeEnvLoader の実験の名前の代わりに\n" +
+             "シーンマネージャーの分析ページで選んだ実験・実験対象者と、このPCのデータの場所を使う。同期を使っていないPCではインスペクターの値を使う。")]
+    [SerializeField] private bool useSharedSession = true;
     [Tooltip("シーン5の書き出しのフォルダ名(Analysis/Export/<ここ>)。空なら filtered_HeadJoints、無ければ最初に見つかったもの")]
     [SerializeField] private string exportName = "";
 
@@ -236,11 +239,19 @@ public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider
     private HomeMkvVideo video;
     private string videoError = "";
 
-    public string DataRootDirectory => dataRootDirectory;
+    public string DataRootDirectory => HomeSharedSession.DataRootDirectory(useSharedSession, dataRootDirectory);
+    public bool UseSharedSession => useSharedSession;
 
     private void Awake()
     {
         env = GetComponent<HomeEnvLoader>();
+
+        // シーンマネージャーで選んだ実験対象者・このPCのデータの場所を使う(このあとはインスペクターの値の代わりにこれを使う)
+        if (HomeSharedSession.IsActive(useSharedSession))
+        {
+            dataRootDirectory = HomeSharedSession.DataRootDirectory(true, dataRootDirectory);
+            subjectName = HomeSharedSession.SubjectName(true, subjectName);
+        }
     }
 
     private void Start()
