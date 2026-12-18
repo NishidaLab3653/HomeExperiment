@@ -137,7 +137,7 @@ MonoBehaviour:
   role: 0
   trigger: 0
   syncCableStopTimeoutSec: 2
-  masterStreamStartOffsetSec: 0.125
+  masterStreamStartOffsetSec: 0.192
   port: 50605
   sendRepeatCount: 5
   sendRepeatIntervalSec: 0.02

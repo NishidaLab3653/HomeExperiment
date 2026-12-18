@@ -424,6 +424,7 @@ MonoBehaviour:
   recordRawMkv: 1
   rawColorResolution: 2
   recordSkeleton: 1
+  cameraFps: 1
   toggleKey: 32
   requireEnvLoaded: 1
   showStatus: 1

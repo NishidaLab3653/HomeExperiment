@@ -80,8 +80,9 @@ public class HomeMultiMachineRecordingSync : MonoBehaviour
     [SerializeField] private float syncCableStopTimeoutSec = 2f;
     [Tooltip("Sync Cable のとき、Master のキネクトの記録の時刻(骨格・MKV の recordingTimeSec)に足す秒数。\n" +
              "Master のキネクトは動き出してから最初の数フレームを渡さないため、そのままだと Master だけ Subordinate より遅れる。\n" +
-             "初期値 0.125 秒は 2026-09-29 の test1 で測ったずれ(骨格 0.100/0.133 秒, 画像 0.167/0.100 秒)の平均。Master のマシンで使う。")]
-    [SerializeField] private float masterStreamStartOffsetSec = 0.125f;
+             "初期値 0.192 秒は 15fps の記録で測ったずれ(2026-12-18。3回の記録で、Master は Subordinate より約 1 フレーム(67ms)早く表示されていた)から、\n" +
+             "以前の 0.125 秒(2026-09-29 の test1 で測った値)に 15fps の 1 フレーム分を足したもの。Master のマシンで使う。fps を変えたときは試し撮りで確かめ直す。")]
+    [SerializeField] private float masterStreamStartOffsetSec = 0.192f;
 
     [Header("Network")]
     [Tooltip("全マシンで同じ値にする。他のUnityプロジェクト・アプリと被らない番号を選ぶ。")]

@@ -31,7 +31,7 @@ public class HomeSkeletonRecorder : MonoBehaviour
     // 骨格推定(Body Tracking)を行うか。false のときは Tracker を作らず、MKV(映像)だけを記録する。
     [NonSerialized] public bool recordSkeleton = true;
     // 撮影フレームレート(骨格・MKV 共通)。HomeSkeletonRecordingController の Camera Fps で全キネクトまとめて決める(Start より前に設定される)。
-    [NonSerialized] public FPS cameraFps = FPS.FPS30;
+    [NonSerialized] public FPS cameraFps = FPS.FPS15;
     // true のときは Start でカメラを動かさず、StartCameras() が呼ばれるまで待つ。
     // 同期ケーブルだけで記録を合わせるとき(HomeMultiMachineRecordingSync の Sync Cable)、Master のキネクトを記録開始まで止めておくのに使う。
     [NonSerialized] public bool deferCameraStart;

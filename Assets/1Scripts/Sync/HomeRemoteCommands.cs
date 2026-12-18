@@ -198,7 +198,7 @@ public static class HomeRemoteCommands
             {
                 DepthMode = DepthMode.NFOV_2x2Binned,
                 ColorResolution = ColorResolution.Off,
-                CameraFPS = FPS.FPS30
+                CameraFPS = FPS.FPS15
             });
 
             try

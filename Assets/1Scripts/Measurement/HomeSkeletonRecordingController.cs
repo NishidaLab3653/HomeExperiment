@@ -55,7 +55,7 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
     [Tooltip("全キネクトの撮影フレームレート(骨格・MKV 共通)。Azure Kinect は 5 / 15 / 30 fps のみ。\n" +
              "30fps でフレームが抜ける(PCの負荷が足りない)ときは 15fps にすると、間隔が一定で安定しやすい。\n" +
              "カラー 3072p は 30fps に対応していないので、そのときは自動で 15fps にする。プレイ開始前に設定する。")]
-    [SerializeField] private Microsoft.Azure.Kinect.Sensor.FPS cameraFps = Microsoft.Azure.Kinect.Sensor.FPS.FPS30;
+    [SerializeField] private Microsoft.Azure.Kinect.Sensor.FPS cameraFps = Microsoft.Azure.Kinect.Sensor.FPS.FPS15;
     [Tooltip("Record Raw Mkv のとき、1回の記録をこの分数ごとに別の MKV に分けて保存する(A1_part01.mkv, A1_part02.mkv …)。\n" +
              "途中で落ちても失うのは書いている途中の区切りだけになり、骨格を作るときも1ファイルが大きくなりすぎない。0 なら分けない。")]
     [SerializeField] private float rawPartMinutes = 10f;

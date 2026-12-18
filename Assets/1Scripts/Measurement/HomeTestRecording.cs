@@ -23,7 +23,7 @@ public class HomeTestRecording : MonoBehaviour
 {
     [Header("本番(シーン1の HomeSkeletonRecordingController)と同じにする")]
     [Tooltip("撮影フレームレート")]
-    [SerializeField] private FPS cameraFps = FPS.FPS30;
+    [SerializeField] private FPS cameraFps = FPS.FPS15;
     [Tooltip("カラー解像度(MJPG)")]
     [SerializeField] private ColorResolution rawColorResolution = ColorResolution.R1080p;
     [Tooltip("骨格推定(Body Tracking)も動かす。本番で Record Skeleton をオンにするならオン(GPUの負荷も含めて確かめる)")]
