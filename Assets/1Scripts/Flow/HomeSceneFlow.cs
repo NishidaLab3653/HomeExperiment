@@ -299,7 +299,7 @@ public class HomeSceneFlowOverlay : MonoBehaviour
 
         // スマホのリモコンのアドレス(制御PCだけ)
         if (!string.IsNullOrEmpty(HomeSyncStatus.PhoneUrl))
-            GUILayout.Label($"<size=14><color=#8B949E>📱 スマホ: {HomeSyncStatus.PhoneUrl}  コード {HomeSyncStatus.PhoneKey}</color></size>", textStyle);
+            GUILayout.Label($"<size=14><color=#8B949E>📱 スマホで開く: {HomeSyncStatus.PhoneUrl}</color></size>", textStyle);
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "(未設定)" : value;

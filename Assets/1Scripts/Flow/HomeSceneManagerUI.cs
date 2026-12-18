@@ -1371,8 +1371,11 @@ public class HomeSceneManagerUI : MonoBehaviour
         if (!string.IsNullOrEmpty(HomeSyncStatus.PhoneError))
             GUILayout.Label(Colored(HomeSyncStatus.PhoneError, Bad), smallStyle);
         else if (!string.IsNullOrEmpty(HomeSyncStatus.PhoneUrl))
-            GUILayout.Label($"📱 スマホのリモコン(記録の開始・終了): <b>{HomeSyncStatus.PhoneUrl}</b>  コード <b>{HomeSyncStatus.PhoneKey}</b>\n" +
-                            "   同じ Wi-Fi のスマホのブラウザで開く。記録のシーン(全PCで記録)で、全キネクトが準備完了になると開始を押せます", smallStyle);
+        {
+            GUILayout.Label("📱 スマホのリモコン(記録の開始・終了) … スマホのブラウザのアドレス欄にこれを打つ:", smallStyle);
+            GUILayout.Label($"<size=22><b>{HomeSyncStatus.PhoneUrl}</b></size>", textStyle);
+            GUILayout.Label("   スマホは制御PCと同じ Wi-Fi(テザリングならそのスマホ自身でよい)。全キネクトが準備完了になると開始を押せます", smallStyle);
+        }
 
         List<string> incidents = HomeKinectReadiness.RecentIncidents(8);
 

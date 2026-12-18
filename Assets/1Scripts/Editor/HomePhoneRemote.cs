@@ -10,7 +10,7 @@ using UnityEditor;
 using UnityEngine;
 
 // スマホのリモコン: 制御PCで小さな Web ページを出し、スマホのブラウザから記録の開始・終了だけを行う。
-//   http://<制御PCのアドレス>:50612/   (同じ Wi-Fi のスマホから開く。初回は 6 桁のコードを入れる)
+//   http://<制御PCのアドレス>:50612/?k=<6 桁のコード>   (同じ Wi-Fi のスマホから開く。画面に出るアドレスをそのまま打てばよい)
 //
 // 押し間違い・連打を防ぐ工夫:
 //   - 「開始」は、制御PCが記録のシーンを開いていて、全キネクトが準備完了(✓)になって 3 秒たってから押せる
@@ -97,7 +97,7 @@ public static class HomePhoneRemote
         HomeSyncStatus.PhoneError = "";
         HomeSyncStatus.PhoneUrl = addresses.Count == 0
             ? $"http://<このPCのアドレス>:{Port}/"
-            : string.Join("  /  ", addresses.Select(a => $"http://{a}:{Port}/"));
+            : string.Join("   または   ", addresses.Select(a => $"http://{a}:{Port}/?k={key}"));
         HomeSyncStatus.PhoneKey = key;
         Debug.Log($"[HomePhoneRemote] スマホのリモコンを開きました: {HomeSyncStatus.PhoneUrl}  (コード {key})");
     }
