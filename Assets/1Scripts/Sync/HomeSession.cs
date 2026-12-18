@@ -34,6 +34,11 @@ public class HomeSessionData
     // 試し撮りの開始・終了: 試し撮りのシーンを開いている録画PCが同じように開始・終了する("start" / "stop")
     public long testCommandId;
     public string testCommand = "";
+    // 骨格を作る: 各PCが、自分の記録した映像(Raw~/*.mkv)から骨格(<ID>_skeleton.json)を作り、制御PCへ送る。
+    // どの実験・実験対象者かは指示を出したときの値を残す(あとで実験対象者を変えても、作っている途中のものは変わらない)
+    public long skeletonRequestId;
+    public string skeletonExperiment = "";
+    public string skeletonSubject = "";
 
     public bool HasKinectAssignments
     {
@@ -234,6 +239,15 @@ public static class HomeSession
         {
             data.testCommandId++;
             data.testCommand = command ?? "";
+        });
+
+    // 制御PCから全PCに「この実験・実験対象者の骨格を作る」を指示する
+    public static HomeSessionData RequestSkeleton(string experiment, string subject, string by) =>
+        Change(by, data =>
+        {
+            data.skeletonRequestId++;
+            data.skeletonExperiment = experiment ?? "";
+            data.skeletonSubject = subject ?? "";
         });
 
     private static HomeSessionData Change(string by, Action<HomeSessionData> change)

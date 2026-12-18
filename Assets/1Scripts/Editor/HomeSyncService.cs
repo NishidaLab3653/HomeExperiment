@@ -112,7 +112,11 @@ public static class HomeSyncService
 
         // 制御PCからの「点群を撮る」(制御PC自身のキネクトも同じように撮る)
         if (server != null || client != null)
+        {
             HomeRemoteCommands.PollCapture();
+            // 制御PCからの「骨格を作る」(制御PC自身の映像も同じように骨格にする)
+            HomeSkeletonJob.Poll();
+        }
 
         // 録画PCが再生していないときに制御PCが記録のシーンを開いたら、シーンマネージャーから再生して後を追う
         if (client != null && !EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode &&
@@ -156,7 +160,8 @@ public static class HomeSyncService
 
             HomeSyncStatus.Clients = server.GetClients().ConvertAll(c => new HomeSyncStatus.ClientInfo
             {
-                name = c.name, address = c.address, status = c.status, kinectSerials = c.kinectSerials, report = c.report, lastSeen = c.lastSeen
+                name = c.name, address = c.address, status = c.status, kinectSerials = c.kinectSerials, report = c.report,
+                skeletonReport = c.skeletonReport, lastSeen = c.lastSeen
             });
             Drain(server.Logs);
         }
@@ -166,6 +171,7 @@ public static class HomeSyncService
             HomeSyncSettings current = HomeSyncSettings.Current;
             client.ReportedSerials = current.HasKinectsHere ? current.detectedSerials ?? new string[0] : new string[0];
             client.Report = HomeRemoteCommands.Report;
+            client.SkeletonReport = HomeSkeletonJob.Report;
             HomeSyncStatus.Connected = client.Connected;
             HomeSyncStatus.Status = client.Status;
             HomeSyncStatus.ServerDescription = client.ServerDescription;

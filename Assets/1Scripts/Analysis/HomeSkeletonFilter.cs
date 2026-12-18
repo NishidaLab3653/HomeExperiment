@@ -45,7 +45,7 @@ using UnityEngine.UI;
 //   Skeleton(右上)    … 表示する人物(グループ)を1つ選ぶ。選ぶとその人が最初に出てくる時刻へ移動する
 //   Groups(右上)      … 人物IDにチェックを入れて Make group / Ungroup でグループを解除
 [RequireComponent(typeof(HomeEnvLoader))]
-public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider
+public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider, IHomeSharedSessionUser
 {
     public enum ConfidenceMode
     {
@@ -77,6 +77,9 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider
     [Header("Subject")]
     [HomeExperimentFolder(HomeExperimentFolderAttribute.Kind.Subject)]
     [SerializeField] private string subjectName = "";
+    [Tooltip("オンにすると、シーンマネージャー(同期)を使っているPCでは、上の Data Root Directory・実験対象者と HomeEnvLoader の実験の名前の代わりに\n" +
+             "シーンマネージャーの分析ページで選んだ実験・実験対象者と、このPCのデータの場所を使う。同期を使っていないPCではインスペクターの値を使う。")]
+    [SerializeField] private bool useSharedSession = true;
 
     [Header("Source")]
     [Tooltip("Kinect: 全キネクトの骨格を統合する / Image: Tools/GazePipeline の filtered_Image.json を読み込む(統合はしない)")]
@@ -139,7 +142,8 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider
 
     private HomeEnvLoader env;
 
-    public string DataRootDirectory => dataRootDirectory;
+    public string DataRootDirectory => HomeSharedSession.DataRootDirectory(useSharedSession, dataRootDirectory);
+    public bool UseSharedSession => useSharedSession;
     private HomeFilteredSkeletonList data;
     private float[] frameTimes = new float[0];
     private Transform visualRoot;
@@ -192,6 +196,13 @@ public class HomeSkeletonFilter : MonoBehaviour, IHomeDataRootProvider
     private void Awake()
     {
         env = GetComponent<HomeEnvLoader>();
+
+        // シーンマネージャーで選んだ実験対象者・このPCのデータの場所を使う(このあとはインスペクターの値の代わりにこれを使う)
+        if (HomeSharedSession.IsActive(useSharedSession))
+        {
+            dataRootDirectory = HomeSharedSession.DataRootDirectory(true, dataRootDirectory);
+            subjectName = HomeSharedSession.SubjectName(true, subjectName);
+        }
     }
 
     private void Start()

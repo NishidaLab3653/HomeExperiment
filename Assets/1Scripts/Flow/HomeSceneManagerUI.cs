@@ -655,6 +655,9 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         if (!string.IsNullOrEmpty(HomeRemoteCommands.Report))
             Hint(HomeRemoteCommands.Report);
+
+        if (!string.IsNullOrEmpty(HomeSkeletonJob.Report))
+            Hint(HomeSkeletonJob.Report);
     }
 
     // ------------------------------------------------------------
@@ -1390,16 +1393,200 @@ public class HomeSceneManagerUI : MonoBehaviour
     // 分析
     // ------------------------------------------------------------
 
+    // 分析: 実験対象者のフォルダの一覧(数秒ごとに読み直す)
+    private List<string> analysisSubjects = new List<string>();
+    private string analysisSubjectsExperiment;
+    private float nextAnalysisRefresh;
+
     private void DrawAnalysis()
     {
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+        HomeSessionData session = HomeSession.Current;
+        string root = HomeExperimentPaths.ResolveRootDirectory(settings.dataRootDirectory);
+        string experiment = session.experimentName;
+
         GUILayout.Label("分析", headStyle);
-        Hint("インスペクターで実験を選ぶ");
+
+        if (!HasExperiment)
+        {
+            Hint("先に「実験」で実験を選んでください");
+            DrawOtherAnalysis();
+            return;
+        }
+
+        // 実験対象者(記録したフォルダから選ぶ)
+        if (experiment != analysisSubjectsExperiment || Time.unscaledTime >= nextAnalysisRefresh)
+        {
+            analysisSubjects = ListSubjects(root, experiment);
+
+            // このPCで記録していなくても(キネクトをつながない制御PCなど)、今の実験対象者は選べるようにする
+            if (HomeExperimentPaths.IsValidFolderName(session.subjectName, out _) && !analysisSubjects.Contains(session.subjectName))
+                analysisSubjects.Add(session.subjectName);
+
+            analysisSubjectsExperiment = experiment;
+            nextAnalysisRefresh = Time.unscaledTime + 3f;
+        }
+
+        GUILayout.Label($"実験 <b>{experiment}</b>", textStyle);
+
+        if (analysisSubjects.Count == 0)
+        {
+            Hint($"記録がまだありません: {HomeExperimentPaths.GetSkeletonRootDirectory(root, experiment)}");
+            DrawOtherAnalysis();
+            return;
+        }
+
+        GUILayout.Label("実験対象者", textStyle);
+        int selected = analysisSubjects.IndexOf(session.subjectName);
+        int picked = Choice(selected, analysisSubjects.ToArray(), 4);
+
+        if (picked != selected && picked >= 0 && settings.CanEditSession)
+        {
+            HomeSession.Publish(experiment, analysisSubjects[picked], settings.DisplayName);
+            session = HomeSession.Current;
+        }
+
+        string subject = session.subjectName;
+
+        if (!analysisSubjects.Contains(subject))
+        {
+            Hint("実験対象者を選んでください");
+            DrawOtherAnalysis();
+            return;
+        }
+
+        // キネクトごとの骨格(このPCに集まっているか)
+        GUILayout.Space(8);
+        GUILayout.BeginVertical(panelStyle);
+        bool anySkeleton = false;
+        HashSet<string> shown = new HashSet<string>();
+
+        foreach (HomeKinectAssignment a in session.kinectAssignments ?? new HomeKinectAssignment[0])
+        {
+            if (a == null || !a.IsAssigned)
+                continue;
+
+            shown.Add(a.kinectId);
+            anySkeleton |= DrawSkeletonRow(root, experiment, subject, a.kinectId, a.pcName);
+        }
+
+        // 割り当てに無いキネクトの骨格(前の割り当てで記録したものなど)
+        foreach (string id in ListSkeletonKinects(root, experiment, subject))
+        {
+            if (shown.Add(id))
+                anySkeleton |= DrawSkeletonRow(root, experiment, subject, id, "");
+        }
+
+        GUILayout.EndVertical();
+
+        // 各PCの進み具合
+        bool inProgress = false;
+
+        if (!string.IsNullOrEmpty(HomeSkeletonJob.Report))
+        {
+            Hint($"{settings.DisplayName}: {HomeSkeletonJob.Report}");
+            inProgress |= HomeSkeletonJob.IsInProgress(HomeSkeletonJob.Report);
+        }
+
+        foreach (HomeSyncStatus.ClientInfo client in HomeSyncStatus.Clients)
+        {
+            if (string.IsNullOrEmpty(client.skeletonReport))
+                continue;
+
+            Hint($"{client.name}: {client.skeletonReport}" + (client.IsAlive ? "" : "(通信が切れています)"));
+            inProgress |= client.IsAlive && HomeSkeletonJob.IsInProgress(client.skeletonReport);
+        }
+
+        bool sameRequest = session.skeletonExperiment == experiment && session.skeletonSubject == subject;
+        GUILayout.Space(10);
+
+        if (BigButton(inProgress ? "① 骨格を作っています…" : "① 全PCで骨格を作る", !inProgress && settings.CanEditSession))
+        {
+            HomeSession.RequestSkeleton(experiment, subject, settings.DisplayName);
+            Notify("全PCに骨格の作成を指示しました");
+        }
+
+        Hint(inProgress
+            ? "各PCが自分の映像から作り、できたら自動でこのPCに送ります"
+            : sameRequest && anySkeleton
+                ? "作り直すと、前の骨格は <ID>_skeleton_old_<日時>.json として残ります"
+                : "各PCが自分の映像(Raw~)から骨格を作り、このPCに送ります(Python と Body Tracking SDK を使う)");
+
+        GUILayout.Space(10);
+
+        if (BigButton("② 骨格を統合する(信頼度)", anySkeleton && !inProgress))
+            HomeSceneFlow.Load(HomeSceneFlow.SkeletonFilter);
+
+        GUILayout.Space(6);
+
+        if (BigButton("③ 骨格を再生する", anySkeleton))
+            HomeSceneFlow.Load(HomeSceneFlow.SkeletonViewer);
+
+        DrawOtherAnalysis();
+    }
+
+    // キネクト1台の骨格の行。このPCに骨格があれば true
+    private bool DrawSkeletonRow(string root, string experiment, string subject, string kinectId, string pcName)
+    {
+        string path = HomeExperimentPaths.GetSkeletonPath(root, experiment, subject, kinectId);
+        bool exists = System.IO.File.Exists(path);
+        string state = exists
+            ? Colored($"✓ {System.IO.File.GetLastWriteTime(path):MM/dd HH:mm}", Good)
+            : Colored("—", Muted);
+
+        using (new GUILayout.HorizontalScope())
+        {
+            GUILayout.Label($"<b>Kinect {kinectId}</b>", textStyle, GUILayout.Width(110));
+            GUILayout.Label(string.IsNullOrEmpty(pcName) ? "" : pcName, textStyle, GUILayout.Width(260));
+            GUILayout.Label(state, textStyle);
+        }
+
+        return exists;
+    }
+
+    private void DrawOtherAnalysis()
+    {
+        GUILayout.Space(16);
+        GUILayout.Label("その他の分析", textStyle);
 
         foreach (HomeSceneFlow.SceneInfo scene in HomeSceneFlow.AnalysisScenes)
         {
-            if (Button($"<b>{scene.title}</b>", Panel, tileStyle, GUILayout.MinHeight(56)))
+            if (Button($"<b>{scene.title}</b>", Panel, tileStyle, GUILayout.MinHeight(48)))
                 HomeSceneFlow.Load(scene);
         }
+    }
+
+    private static List<string> ListSubjects(string root, string experiment)
+    {
+        List<string> subjects = new List<string>();
+        string dir = HomeExperimentPaths.GetSkeletonRootDirectory(root, experiment);
+
+        if (!System.IO.Directory.Exists(dir))
+            return subjects;
+
+        foreach (string sub in System.IO.Directory.GetDirectories(dir))
+            subjects.Add(System.IO.Path.GetFileName(sub));
+
+        subjects.Sort(StringComparer.Ordinal);
+        return subjects;
+    }
+
+    private static List<string> ListSkeletonKinects(string root, string experiment, string subject)
+    {
+        List<string> ids = new List<string>();
+        string dir = HomeExperimentPaths.GetSubjectDirectory(root, experiment, subject);
+
+        if (!System.IO.Directory.Exists(dir))
+            return ids;
+
+        foreach (string file in System.IO.Directory.GetFiles(dir, "*" + HomeExperimentPaths.SkeletonFileSuffix))
+        {
+            string name = System.IO.Path.GetFileName(file);
+            ids.Add(name.Substring(0, name.Length - HomeExperimentPaths.SkeletonFileSuffix.Length));
+        }
+
+        ids.Sort(StringComparer.Ordinal);
+        return ids;
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "—" : value;

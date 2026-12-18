@@ -59,10 +59,19 @@ public static class HomeSceneFlow
         "全PCの「準備完了」を待つ",
         "Master のPCで Space:開始・終了");
 
+    // 分析ページで選んだ実験・実験対象者をそのまま使う(シーン2・3の Use Shared Session)
+    public static readonly SceneInfo SkeletonViewer = new SceneInfo("Assets/0Scenes/2Analysis/2HeadDirViewer.unity", "骨格の再生",
+        "全キネクトの骨格を色分けして重ねて表示",
+        "Space で再生・停止");
+
+    public static readonly SceneInfo SkeletonFilter = new SceneInfo("Assets/0Scenes/2Analysis/3HeadDirFilter.unity", "骨格の統合",
+        "全キネクトの骨格を信頼度で1つにまとめる",
+        "右上の Groups で同じ人をまとめる",
+        "Save grouped で保存");
+
+    // 分析ページの「その他の分析」
     public static readonly List<SceneInfo> AnalysisScenes = new List<SceneInfo>
     {
-        new SceneInfo("Assets/0Scenes/2Analysis/2HeadDirViewer.unity", "骨格の再生", "インスペクターで実験を選ぶ"),
-        new SceneInfo("Assets/0Scenes/2Analysis/3HeadDirFilter.unity", "骨格の統合(フィルタ)", "インスペクターで実験を選ぶ"),
         new SceneInfo("Assets/0Scenes/2Analysis/4GazeAnalyze.unity", "視線の解析", "インスペクターで実験を選ぶ"),
         new SceneInfo("Assets/0Scenes/2Analysis/5GazeExport.unity", "解析結果の書き出し", "インスペクターで実験を選ぶ"),
         new SceneInfo("Assets/0Scenes/2Analysis/6ArrivalCheck.unity", "到達の確認", "インスペクターで実験を選ぶ"),
