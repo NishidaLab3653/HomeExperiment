@@ -1397,6 +1397,7 @@ public class HomeSceneManagerUI : MonoBehaviour
     private List<string> analysisSubjects = new List<string>();
     private string analysisSubjectsExperiment;
     private float nextAnalysisRefresh;
+    private bool overwriteSkeletons;
 
     private void DrawAnalysis()
     {
@@ -1455,7 +1456,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             return;
         }
 
-        // キネクトごとの骨格(このPCに集まっているか)
+        // キネクトごとの骨格(このPCにあるか。他のPCの分は手で集める)
         GUILayout.Space(8);
         GUILayout.BeginVertical(panelStyle);
         bool anySkeleton = false;
@@ -1497,20 +1498,23 @@ public class HomeSceneManagerUI : MonoBehaviour
             inProgress |= client.IsAlive && HomeSkeletonJob.IsInProgress(client.skeletonReport);
         }
 
-        bool sameRequest = session.skeletonExperiment == experiment && session.skeletonSubject == subject;
         GUILayout.Space(10);
+        overwriteSkeletons = GUILayout.Toggle(overwriteSkeletons, " すでにある骨格も作り直す(上書き)", toggleStyle);
 
         if (BigButton(inProgress ? "① 骨格を作っています…" : "① 全PCで骨格を作る", !inProgress && settings.CanEditSession))
         {
-            HomeSession.RequestSkeleton(experiment, subject, settings.DisplayName);
-            Notify("全PCに骨格の作成を指示しました");
+            HomeSession.RequestSkeleton(experiment, subject, overwriteSkeletons, settings.DisplayName);
+            Notify(overwriteSkeletons ? "全PCに骨格の作り直しを指示しました" : "全PCに骨格の作成を指示しました");
         }
 
         Hint(inProgress
-            ? "各PCが自分の映像から作り、できたら自動でこのPCに送ります"
-            : sameRequest && anySkeleton
-                ? "作り直すと、前の骨格は <ID>_skeleton_old_<日時>.json として残ります"
-                : "各PCが自分の映像(Raw~)から骨格を作り、このPCに送ります(Python と Body Tracking SDK を使う)");
+            ? "各PCが自分の映像から作ります"
+            : overwriteSkeletons
+                ? "すでにある骨格も作り直して上書きします(前の骨格は残りません)"
+                : "各PCが自分の映像(Raw~)から骨格を作ります。すでに骨格があるキネクトは飛ばします");
+
+        Hint("できた骨格は各PCに残ります。統合・再生の前に、各PCの <実験>/Skeleton/<実験対象者>/<ID>_skeleton.json を\n" +
+             $"このPCの {HomeExperimentPaths.GetSubjectDirectory(root, experiment, subject)} に USB などでコピーしてください");
 
         GUILayout.Space(10);
 

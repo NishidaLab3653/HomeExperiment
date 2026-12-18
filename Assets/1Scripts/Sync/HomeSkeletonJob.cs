@@ -10,9 +10,10 @@ using Debug = UnityEngine.Debug;
 //     Tools/BodyTracking/run_body_tracking.py(Body Tracking SDK)で <ID>_skeleton.json を作る
 //   - Python は Unity とは別のプログラムとして動かす(SDK の不具合で落ちても Unity は巻き込まれない)
 //   - 進み具合は Python が UserSettings/HomeExperimentSkeletonStatus.json に書き、ここで読んで画面と制御PCに出す
+//   - すでに <ID>_skeleton.json があるキネクトは飛ばす(制御PCで「作り直す」を選んだときだけ上書きする)
 //   - 動かしている Python のプロセス番号は UserSettings/HomeExperimentSkeletonJob.json に残す
 //     (プレイ開始やスクリプトの再コンパイルで Unity の中身が作り直されても、続きから見守る)
-//   - できた骨格は、録画PCなら同期(HomeSyncClient)が制御PCへ送る
+//   - できた骨格は各PCに残る(制御PCへは送らない。統合・再生する前に、USB などで制御PCの同じフォルダへ手で集める)
 // 必要なもの: Python 3(py ランチャーか python コマンド)と Azure Kinect Body Tracking SDK 1.1.x。
 public static class HomeSkeletonJob
 {
@@ -41,6 +42,7 @@ public static class HomeSkeletonJob
         public int total;
         public float fps;
         public string[] done = new string[0];
+        public string[] skipped = new string[0];
         public string[] failed = new string[0];
         public string message = "";
     }
@@ -116,10 +118,10 @@ public static class HomeSkeletonJob
 
         job.handledRequestId = session.skeletonRequestId;
         Save();
-        StartJob(job, session.skeletonExperiment, session.skeletonSubject);
+        StartJob(job, session.skeletonExperiment, session.skeletonSubject, session.skeletonOverwrite);
     }
 
-    private static void StartJob(JobState job, string experiment, string subject)
+    private static void StartJob(JobState job, string experiment, string subject, bool overwrite)
     {
         HomeSyncSettings settings = HomeSyncSettings.Current;
 
@@ -152,7 +154,7 @@ public static class HomeSkeletonJob
 
         TryDelete(StatusPath);
         string arguments = $"{Quote(script)} --data-root {Quote(root)} --experiment {Quote(experiment)} --subject {Quote(subject)} " +
-                           $"--status-file {Quote(StatusPath)} --log-file {Quote(LogPath)}";
+                           $"--status-file {Quote(StatusPath)} --log-file {Quote(LogPath)}" + (overwrite ? " --overwrite" : "");
 
         Process started = StartPython(arguments, out string startError);
 
@@ -214,8 +216,11 @@ public static class HomeSkeletonJob
 
         if (status != null && status.state == "done")
         {
-            Finish(job, $"骨格 {DateTime.Now:HH:mm}: ✓ Kinect {string.Join(", ", status.done ?? new string[0])}");
-            HomeSyncStatus.AddLog($"骨格を作りました: {job.experiment} / {job.subject} (Kinect {string.Join(", ", status.done ?? new string[0])})");
+            string made = status.done != null && status.done.Length > 0 ? $"✓ Kinect {string.Join(", ", status.done)}" : "";
+            string kept = status.skipped != null && status.skipped.Length > 0 ? $"Kinect {string.Join(", ", status.skipped)} はすでにあるので飛ばしました" : "";
+            string text = string.Join(" / ", Array.FindAll(new[] { made, kept }, t => t.Length > 0));
+            Finish(job, $"骨格 {DateTime.Now:HH:mm}: {text}");
+            HomeSyncStatus.AddLog($"骨格: {job.experiment} / {job.subject} {text}");
         }
         else
         {

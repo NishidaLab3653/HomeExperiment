@@ -136,7 +136,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   dataRootDirectory: D:\HomeExperiment
   subjectName: test_double
-  source: 1
+  source: 0
   forceRebuild: 0
   confidenceMode: 1
   headJoints: 1a0000001b0000001c0000001e0000001d0000001f000000

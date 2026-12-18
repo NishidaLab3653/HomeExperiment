@@ -93,7 +93,6 @@ public class HomeSyncClient
     {
         lastServerEnvHash = null;
         lastLocalEnvHash = null;
-        lastSkeletonSignature = null;
         lock (failedAssets)
             failedAssets.Clear();
         wake.Set();
@@ -188,17 +187,6 @@ public class HomeSyncClient
         // 3. 部屋のモデルなど
         int missing = EnsureAssets(envDir);
 
-        // 4. このPCで作った骨格を制御PCへ送る(骨格を作るの指示が出た実験・実験対象者)
-        try
-        {
-            UploadSkeletons(remote.skeletonExperiment, remote.skeletonSubject);
-        }
-        catch (Exception e)
-        {
-            lastSkeletonSignature = null;
-            Log($"骨格を制御PCへ送れませんでした: {e.Message}");
-        }
-
         Status = missing > 0
             ? $"同期済み(実験 {experiment})。部屋のモデルなど {missing} 個を受け取れませんでした"
             : $"同期済み(実験 {experiment} / 実験対象者 {Show(remote.subjectName)})";
@@ -208,66 +196,6 @@ public class HomeSyncClient
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "(未入力)" : value;
-
-    // ------------------------------------------------------------
-    // 骨格
-    // ------------------------------------------------------------
-
-    // 前回そろえたときの「実験|実験対象者|ファイルとハッシュ」。変わっていなければ制御PCに問い合わせない
-    private string lastSkeletonSignature;
-
-    // このPCの映像から作った骨格(Raw~ に映像がある <ID> の <ID>_skeleton.json)のうち、制御PCと中身が違うものを送る
-    private void UploadSkeletons(string experiment, string subject)
-    {
-        if (!HomeExperimentPaths.IsValidFolderName(experiment, out _) || !HomeExperimentPaths.IsValidFolderName(subject, out _))
-            return;
-
-        string subjectDir = HomeExperimentPaths.GetSubjectDirectory(dataRoot, experiment, subject);
-        string rawDir = Path.Combine(subjectDir, HomeExperimentPaths.RawFolderName);
-        Dictionary<string, string> local = new Dictionary<string, string>(StringComparer.Ordinal);
-        StringBuilder signature = new StringBuilder($"{experiment}|{subject}");
-
-        foreach (string id in HomeSkeletonJob.FindRecordedKinects(rawDir))
-        {
-            string name = id + HomeExperimentPaths.SkeletonFileSuffix;
-            string path = Path.Combine(subjectDir, name);
-
-            if (!File.Exists(path))
-                continue;
-
-            try
-            {
-                string hash = hashCache.GetHash(new FileInfo(path));
-                local[name] = hash;
-                signature.Append('|').Append(name).Append(':').Append(hash);
-            }
-            catch (IOException)
-            {
-                // 書き込み中などで読めないものは次の回に回す
-                return;
-            }
-        }
-
-        string text = signature.ToString();
-
-        if (local.Count == 0 || text == lastSkeletonSignature)
-            return;
-
-        HomeSyncResponse manifest = Request(new HomeSyncRequest { type = HomeSyncProtocol.RequestSkeletonManifest, experiment = experiment, path = subject }, null, out _);
-        Dictionary<string, string> remote = ToMap(manifest.files);
-
-        foreach (KeyValuePair<string, string> file in local)
-        {
-            if (remote.TryGetValue(file.Key, out string remoteHash) && remoteHash == file.Value)
-                continue;
-
-            byte[] body = File.ReadAllBytes(Path.Combine(subjectDir, file.Key));
-            Request(new HomeSyncRequest { type = HomeSyncProtocol.RequestPutSkeleton, experiment = experiment, path = $"{subject}/{file.Key}" }, body, out _);
-            Log($"骨格を制御PCへ送りました: {experiment}/Skeleton/{subject}/{file.Key} ({body.Length / 1024 / 1024.0:F1} MB)");
-        }
-
-        lastSkeletonSignature = text;
-    }
 
     // ------------------------------------------------------------
     // Env

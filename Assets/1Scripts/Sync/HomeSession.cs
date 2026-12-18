@@ -39,6 +39,8 @@ public class HomeSessionData
     public long skeletonRequestId;
     public string skeletonExperiment = "";
     public string skeletonSubject = "";
+    // true: すでに骨格があるキネクトも作り直して上書きする / false: すでにあるキネクトは飛ばす
+    public bool skeletonOverwrite;
 
     public bool HasKinectAssignments
     {
@@ -242,12 +244,13 @@ public static class HomeSession
         });
 
     // 制御PCから全PCに「この実験・実験対象者の骨格を作る」を指示する
-    public static HomeSessionData RequestSkeleton(string experiment, string subject, string by) =>
+    public static HomeSessionData RequestSkeleton(string experiment, string subject, bool overwrite, string by) =>
         Change(by, data =>
         {
             data.skeletonRequestId++;
             data.skeletonExperiment = experiment ?? "";
             data.skeletonSubject = subject ?? "";
+            data.skeletonOverwrite = overwrite;
         });
 
     private static HomeSessionData Change(string by, Action<HomeSessionData> change)

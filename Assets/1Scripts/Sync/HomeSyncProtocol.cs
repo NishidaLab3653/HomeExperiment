@@ -29,27 +29,6 @@ public static class HomeSyncProtocol
     public const string RequestPutFile = "put";
     public const string RequestDeleteFile = "delete";
     public const string RequestAsset = "asset";
-    // 骨格(<実験>/Skeleton/<実験対象者>/<ID>_skeleton.json)。録画PCが自分の映像から作ったものを制御PCへ送る
-    //   skeleton-manifest … path = 実験対象者。制御PCにある *_skeleton.json の一覧
-    //   skeleton-put      … path = <実験対象者>/<ID>_skeleton.json
-    public const string RequestSkeletonManifest = "skeleton-manifest";
-    public const string RequestPutSkeleton = "skeleton-put";
-
-    // path が「<実験対象者>/<ID>_skeleton.json」の形か
-    public static bool IsSkeletonUploadPath(string path)
-    {
-        if (string.IsNullOrEmpty(path))
-            return false;
-
-        string[] parts = path.Split('/');
-
-        return parts.Length == 2 &&
-               HomeExperimentPaths.IsValidFolderName(parts[0], out _) &&
-               parts[1].Length > HomeExperimentPaths.SkeletonFileSuffix.Length &&
-               parts[1].EndsWith(HomeExperimentPaths.SkeletonFileSuffix, StringComparison.Ordinal) &&
-               parts[1].IndexOfAny(new[] { '\\', ':' }) < 0 &&
-               !parts[1].StartsWith(".", StringComparison.Ordinal);
-    }
 
     private const int MaxHeaderBytes = 4 * 1024 * 1024;
     private const long MaxBodyBytes = 2L * 1024 * 1024 * 1024;

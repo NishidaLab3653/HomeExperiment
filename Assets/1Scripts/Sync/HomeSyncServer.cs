@@ -230,34 +230,6 @@ public class HomeSyncServer
             case HomeSyncProtocol.RequestAsset:
                 return PackAsset(request.guid, response);
 
-            case HomeSyncProtocol.RequestSkeletonManifest:
-            {
-                if (!HomeExperimentPaths.IsValidFolderName(request.path, out string error))
-                    throw new InvalidOperationException(error);
-
-                string subjectDir = Path.Combine(SkeletonDirectory(RequireName(request.experiment)), request.path);
-
-                foreach (HomeSyncFileEntry file in HomeSyncProtocol.BuildManifest(subjectDir, hashCache))
-                {
-                    // 実験対象者のフォルダの直下の <ID>_skeleton.json だけ(Raw~ や Filtered は見ない)
-                    if (file.path.IndexOf('/') < 0 && file.path.EndsWith(HomeExperimentPaths.SkeletonFileSuffix, StringComparison.Ordinal))
-                        response.files.Add(file);
-                }
-
-                return null;
-            }
-
-            case HomeSyncProtocol.RequestPutSkeleton:
-            {
-                if (!HomeSyncProtocol.IsSkeletonUploadPath(request.path) ||
-                    !HomeSyncProtocol.TryResolveInside(SkeletonDirectory(RequireName(request.experiment)), request.path, out string path))
-                    throw new InvalidOperationException($"骨格のファイルではありません: {request.path}");
-
-                HomeSyncPaths.WriteAllBytesAtomic(path, body);
-                Log($"{request.client} から骨格を受け取りました: {request.experiment}/Skeleton/{request.path} ({body.Length / 1024 / 1024.0:F1} MB)");
-                return null;
-            }
-
             default:
                 throw new InvalidOperationException($"知らない要求です: {request.type}");
         }
@@ -337,9 +309,6 @@ public class HomeSyncServer
 
     private string EnvDirectory(string experimentName) =>
         Path.Combine(dataRoot, experimentName, HomeExperimentPaths.EnvFolderName);
-
-    private string SkeletonDirectory(string experimentName) =>
-        Path.Combine(dataRoot, experimentName, HomeExperimentPaths.SkeletonFolderName);
 
     private string EnvFile(HomeSyncRequest request)
     {

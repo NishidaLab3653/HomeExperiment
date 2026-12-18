@@ -8,15 +8,15 @@
 
 出力は記録中に作っていた <ID>_skeleton.json と同じ形式・同じ時間軸 (recordingTimeSec. <ID>_raw_index.json と同じ) で、
 シーン2 (再生) / シーン3 (統合) / シーン4 (解析) でそのまま使える. 骨格は部屋座標 (raw_index の depthToRoom) で保存する.
-同じ名前のファイルがあれば <ID>_skeleton_old_<日時>.json に名前を変えて残す.
+すでに <ID>_skeleton.json があるキネクトは作らずに飛ばす (--overwrite を付けると作り直して上書きする).
 
 使い方:
   python run_body_tracking.py --data-root D:\\HomeExperiment --experiment 1218産総研 --subject yuya1
-  python run_body_tracking.py --data-root ... --experiment ... --subject ... --kinects B C --status-file status.json
+  python run_body_tracking.py --data-root ... --experiment ... --subject ... --kinects B C --overwrite --status-file status.json
 
 --status-file を付けると、進み具合を JSON で書き出す (Unity が読んで画面に出す).
   {"state": "running" | "done" | "error", "kinect": "B", "frame": 1200, "total": 9000, "fps": 8.1,
-   "done": ["A"], "failed": [], "message": "...", "pid": 1234, "updatedAt": "..."}
+   "done": ["A"], "skipped": ["C"], "failed": [], "message": "...", "pid": 1234, "updatedAt": "..."}
 
 必要なもの: Azure Kinect Body Tracking SDK 1.1.x のインストール (C:\\Program Files\\Azure Kinect Body Tracking SDK).
 その tools フォルダにある k4a.dll / k4arecord.dll / k4abt.dll / 骨格推定モデル / CUDA の DLL を使う.
@@ -62,7 +62,7 @@ class Status:
     def __init__(self, path: Path | None):
         self.path = path
         self.data = {"state": "running", "kinect": "", "frame": 0, "total": 0, "fps": 0.0,
-                     "done": [], "failed": [], "message": "", "pid": os.getpid()}
+                     "done": [], "skipped": [], "failed": [], "message": "", "pid": os.getpid()}
         self.last_write = 0.0
 
     def update(self, force: bool = True, **values) -> None:
@@ -313,6 +313,8 @@ def main() -> int:
     parser.add_argument("--max-frames", type=int, help="確認用: 先頭の何フレームだけ処理するか")
     parser.add_argument("--output-suffix", default="",
                         help="確認用: <ID>_skeleton<これ>.json に書く (例 _test. シーン2〜4 は読み込まない)")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="すでに <ID>_skeleton.json があっても作り直して上書きする (付けなければ飛ばす)")
     parser.add_argument("--status-file", type=Path, help="進み具合を書き出す JSON (Unity が読む)")
     parser.add_argument("--log-file", type=Path, help="画面に出す内容をこのファイルに書く (Unity から動かすとき)")
     args = parser.parse_args()
@@ -351,13 +353,22 @@ def run(args, status: Status) -> int:
         return 1
 
     print(f"\n{args.experiment} / {args.subject} の骨格を作ります (キネクト {', '.join(kinect_ids)}, {args.mode})\n", flush=True)
-    status.update(message="Body Tracking SDK を読み込んでいます")
-    sdk = KinectSdk(args.sdk_tools)
-    backup_suffix = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    sdk = None
     done: list[str] = []
+    skipped: list[str] = []
     failed: list[str] = []
 
     for kid in kinect_ids:
+        out = subject_dir / f"{kid}_skeleton{args.output_suffix}.json"
+        if out.exists() and not args.overwrite:
+            print(f"Kinect{kid}: 骨格がすでにあるので飛ばします ({out.name})", flush=True)
+            skipped.append(kid)
+            status.update(skipped=skipped)
+            continue
+
+        if sdk is None:
+            status.update(message="Body Tracking SDK を読み込んでいます")
+            sdk = KinectSdk(args.sdk_tools)
         print(f"Kinect{kid}: 骨格推定を始めます", flush=True)
         started = time.time()
         try:
@@ -368,13 +379,7 @@ def run(args, status: Status) -> int:
             status.update(failed=failed)
             continue
 
-        out = subject_dir / f"{kid}_skeleton{args.output_suffix}.json"
-        if out.exists():
-            # 前のデータは上書きせず名前を変えて残す
-            backup = subject_dir / f"{kid}_skeleton_old_{backup_suffix}.json"
-            out.rename(backup)
-            print(f"  既存のファイルを退避しました: {backup.name}")
-        # 書きかけのファイルを同期で送らないよう、一時ファイルに書いてから置き換える
+        # 途中で落ちても書きかけのファイルが残らないよう、一時ファイルに書いてから置き換える
         _write_atomic(out, json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
         with_body = sum(1 for f in data["frames"] if f["bodies"])
@@ -386,7 +391,12 @@ def run(args, status: Status) -> int:
         status.update(state="error", message=" / ".join(failed))
         return 1
 
-    status.update(state="done", message=f"Kinect {', '.join(done)} の骨格を作りました")
+    parts = []
+    if done:
+        parts.append(f"Kinect {', '.join(done)} の骨格を作りました")
+    if skipped:
+        parts.append(f"Kinect {', '.join(skipped)} はすでにあるので飛ばしました")
+    status.update(state="done", message=" / ".join(parts))
     return 0
 
 
