@@ -375,12 +375,53 @@ public static class HomeSyncPaths
     public static void WriteAllBytesAtomic(string path, byte[] bytes)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path));
-        string temp = path + ".tmp";
+        string temp = NewTempPath(path);
         File.WriteAllBytes(temp, bytes);
+        MoveIntoPlace(temp, path);
+    }
 
-        if (File.Exists(path))
-            File.Replace(temp, path, null);
-        else
-            File.Move(temp, path);
+    // path の横に置く一時ファイルの名前。同時に書く人どうしでぶつからないよう毎回ちがう名前にする
+    // (末尾は .tmp のまま。同期と Unity は .tmp を無視する)
+    public static string NewTempPath(string path) => $"{path}.{Guid.NewGuid():N}.tmp";
+
+    private const int MoveAttempts = 10;
+
+    // 書き終えた一時ファイル temp を path に置き換える。
+    // ウイルス対策ソフトの検査や、同期でほかのPCへ送るための読み込みが一瞬 path をつかんでいると
+    // 置き換えに失敗するので、少し待って何回かやり直す。最後まで失敗したら例外を投げる。
+    // どちらの場合も一時ファイルは残さない。
+    public static void MoveIntoPlace(string temp, string path)
+    {
+        try
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                        File.Replace(temp, path, null, true);
+                    else
+                        File.Move(temp, path);
+                    return;
+                }
+                catch (Exception e) when (attempt < MoveAttempts && (e is IOException || e is UnauthorizedAccessException))
+                {
+                    // 20, 40, ... 180 ms(合計 0.9 秒ほど)
+                    System.Threading.Thread.Sleep(20 * attempt);
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp))
+                    File.Delete(temp);
+            }
+            catch (Exception)
+            {
+                // 消せなくても .tmp は同期で無視されるので、そのままにする
+            }
+        }
     }
 }

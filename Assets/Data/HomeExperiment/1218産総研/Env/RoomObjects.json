@@ -1,0 +1,46 @@
+{
+    "experimentName": "1218産総研",
+    "savedAt": "2026-12-18 12:51:42",
+    "objects": [
+        {
+            "name": "mesh",
+            "group": "",
+            "sourceType": "Mesh",
+            "assetGuid": "",
+            "assetPath": "",
+            "meshAssetGuid": "f7f4a5deb18a5794c9d947cb27cfc78d",
+            "meshAssetPath": "Assets/Models/Rooms/Scaniverse 2026-12-18 124201/Scaniverse_2026_12_18_124201.obj",
+            "meshLocalId": -8670151273213183110,
+            "meshFile": "",
+            "position": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "rotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": 1.0
+            },
+            "scale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "materials": [
+                {
+                    "assetGuid": "f7f4a5deb18a5794c9d947cb27cfc78d",
+                    "assetPath": "Assets/Models/Rooms/Scaniverse 2026-12-18 124201/Scaniverse_2026_12_18_124201.obj",
+                    "localId": 3758952881610933197,
+                    "color": {
+                        "r": 1.0,
+                        "g": 1.0,
+                        "b": 1.0,
+                        "a": 1.0
+                    }
+                }
+            ]
+        }
+    ]
+}

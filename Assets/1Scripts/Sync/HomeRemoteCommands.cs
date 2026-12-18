@@ -45,13 +45,26 @@ public static class HomeRemoteCommands
         {
             HomeSessionData session = HomeSession.Current;
             state = new State { handledCaptureId = session.captureRequestId, handledSceneId = session.sceneRequestId, handledTestId = session.testCommandId };
-            HomeSyncPaths.WriteJson(HomeSyncPaths.CommandStatePath, state);
+            SaveState();
         }
 
         return state;
     }
 
-    private static void SaveState() => HomeSyncPaths.WriteJson(HomeSyncPaths.CommandStatePath, state);
+    // 進み具合はメモリ上の state が正で、ファイルは Unity を開き直したときのための控え。
+    // ファイルに書けなくても指示はそのまま行う(ここで止まると、済んだことになったまま指示が飛ばされるため)。
+    // 書けなかった分は、次に書くときにまとめて書かれる。
+    private static void SaveState()
+    {
+        try
+        {
+            HomeSyncPaths.WriteJson(HomeSyncPaths.CommandStatePath, state);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[HomeSync] 指示の進み具合を保存できませんでした(指示はそのまま行います): {HomeSyncPaths.CommandStatePath}\n{e.Message}");
+        }
+    }
 
     // ------------------------------------------------------------
     // シーンの切り替え
@@ -223,13 +236,9 @@ public static class HomeRemoteCommands
             throw new IOException("点が1つも撮れませんでした");
 
         // 書きかけのファイルを同期で送らないよう、一時ファイルに書いてから置き換える
-        string temp = path + ".tmp";
+        string temp = HomeSyncPaths.NewTempPath(path);
         HomePointCloudIO.Save(temp, points, $"kinect local coordinates (Unity axes, meters), captured by HomeRemoteCommands, device {deviceIndex}");
-
-        if (File.Exists(path))
-            File.Delete(path);
-
-        File.Move(temp, path);
+        HomeSyncPaths.MoveIntoPlace(temp, path);
         return points.Count;
     }
 }
