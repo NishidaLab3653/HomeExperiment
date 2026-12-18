@@ -41,6 +41,8 @@ public class HomeSessionData
     public string skeletonSubject = "";
     // true: すでに骨格があるキネクトも作り直して上書きする / false: すでにあるキネクトは飛ばす
     public bool skeletonOverwrite;
+    // 分析で扱う記録の回(HomeRecordingFiles。0 は回の番号が無い前の形式)。分析ページで選ぶ
+    public int analysisTake = 1;
 
     public bool HasKinectAssignments
     {
@@ -266,6 +268,10 @@ public static class HomeSession
         return data;
     }
 
+    // 分析で扱う記録の回を変える
+    public static HomeSessionData SetAnalysisTake(int take, string by) =>
+        Change(by, data => data.analysisTake = take);
+
     // 制御PCで実験の名前・実験対象者を変えて配信する(revision を 1 増やす)
     public static HomeSessionData Publish(string experimentName, string subjectName, string by)
     {
@@ -303,6 +309,9 @@ public static class HomeSharedSession
 
         return inspectorValue;
     }
+
+    public static int Take(bool useSharedSession, int inspectorValue) =>
+        IsActive(useSharedSession) ? Math.Max(0, HomeSession.Current.analysisTake) : inspectorValue;
 
     public static string DataRootDirectory(bool useSharedSession, string inspectorValue) =>
         IsActive(useSharedSession) ? HomeSyncSettings.Current.dataRootDirectory : inspectorValue;

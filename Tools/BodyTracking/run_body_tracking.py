@@ -1,4 +1,4 @@
-"""記録した生データ(MKV)から、キネクトの骨格推定 (Azure Kinect Body Tracking SDK) で骨格データ <ID>_skeleton.json を作る.
+"""記録した生データ(MKV)から、キネクトの骨格推定 (Azure Kinect Body Tracking SDK) で骨格データ <名前>_skeleton.json を作る.
 
 20260310satoshidemo の Tools/Backnumber/GazePipeline/run_body_tracking.py を、HomeExperiment のシーンマネージャー
 (分析 → 全PCで骨格を作る) から呼べるようにしたもの. 標準ライブラリだけで動く (追加のインストールは要らない).
@@ -6,17 +6,21 @@
 記録中に骨格推定を動かすと Unity の描画と GPU を取り合い、SDK (k4abt 1.1.2) の不具合で Unity ごと落ちることがあるため、
 記録は映像だけにして、骨格はこのスクリプトで後から作る. 別のプログラムとして動くので、万一落ちても Unity には影響しない.
 
-出力は記録中に作っていた <ID>_skeleton.json と同じ形式・同じ時間軸 (recordingTimeSec. <ID>_raw_index.json と同じ) で、
-シーン2 (再生) / シーン3 (統合) / シーン4 (解析) でそのまま使える. 骨格は部屋座標 (raw_index の depthToRoom) で保存する.
-すでに <ID>_skeleton.json があるキネクトは作らずに飛ばす (--overwrite を付けると作り直して上書きする).
+映像は記録の回と区切りごとに分かれている (Raw~/A1_part01.mkv + A1_part01_raw_index.json. HomeRecordingFiles.cs を参照).
+区切りごとに骨格を作り、同じ名前の A1_part01_skeleton.json に書く (1ファイルが大きくなりすぎず、メモリも区切り1つ分で済む).
+回の番号が無い前の形式 (A.mkv → A_skeleton.json) もそのまま作れる.
+
+出力は記録中に作っていた骨格と同じ形式・同じ時間軸 (recordingTimeSec. raw_index と同じ) で、Unity が回ごとに区切りをつないで
+シーン2 (再生) / シーン3 (統合) / シーン4 (解析) で使う. 骨格は部屋座標 (raw_index の depthToRoom) で保存する.
+すでに骨格がある区切りは作らずに飛ばす (--overwrite を付けると作り直して上書きする).
 
 使い方:
   python run_body_tracking.py --data-root D:\\HomeExperiment --experiment 1218産総研 --subject yuya1
-  python run_body_tracking.py --data-root ... --experiment ... --subject ... --kinects B C --overwrite --status-file status.json
+  python run_body_tracking.py --data-root ... --experiment ... --subject ... --kinects B C --takes 2 --overwrite --status-file status.json
 
 --status-file を付けると、進み具合を JSON で書き出す (Unity が読んで画面に出す).
-  {"state": "running" | "done" | "error", "kinect": "B", "frame": 1200, "total": 9000, "fps": 8.1,
-   "done": ["A"], "skipped": ["C"], "failed": [], "message": "...", "pid": 1234, "updatedAt": "..."}
+  {"state": "running" | "done" | "error", "kinect": "B1_part02", "index": 2, "count": 6, "frame": 1200, "total": 9000, "fps": 8.1,
+   "done": ["A1_part01"], "skipped": ["C1_part01"], "failed": [], "message": "...", "pid": 1234, "updatedAt": "..."}
 
 必要なもの: Azure Kinect Body Tracking SDK 1.1.x のインストール (C:\\Program Files\\Azure Kinect Body Tracking SDK).
 その tools フォルダにある k4a.dll / k4arecord.dll / k4abt.dll / 骨格推定モデル / CUDA の DLL を使う.
@@ -29,6 +33,7 @@ import ctypes
 import datetime
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -147,15 +152,45 @@ class KinectSdk:
 
 
 def _to_room(m: list[float], p) -> dict:
-    """深度カメラ座標 (mm) → 部屋座標 (m). m は raw_index の depthToRoom (4x4, 行優先)."""
+    """深度カメラ座標 (mm) → 部屋座標 (m). m は raw_index の depthToRoom (4x4, 行優先).
+    0.1 mm 単位に丸める (骨格推定の精度は数 mm なので変わらない. ファイルが半分ほどになり、Unity での読み込みも速くなる)."""
     x, y, z = p[0], p[1], p[2]
-    return {"x": m[0] * x + m[1] * y + m[2] * z + m[3],
-            "y": m[4] * x + m[5] * y + m[6] * z + m[7],
-            "z": m[8] * x + m[9] * y + m[10] * z + m[11]}
+    return {"x": round(m[0] * x + m[1] * y + m[2] * z + m[3], 4),
+            "y": round(m[4] * x + m[5] * y + m[6] * z + m[7], 4),
+            "z": round(m[8] * x + m[9] * y + m[10] * z + m[11], 4)}
+
+
+# 区切りの名前 (A1_part01) と、回の番号の無い前の形式 (A). HomeRecordingFiles.cs と同じ
+PART_PATTERN = re.compile(r"^([A-Za-z]+)(\d+)_part(\d+)$")
+LEGACY_PATTERN = re.compile(r"^[A-Za-z]+$")
+
+
+def parse_name(name: str) -> tuple[str, int, int] | None:
+    """(キネクトID, 回, 区切り). 前の形式は回 0. 読めない名前は None."""
+    m = PART_PATTERN.match(name)
+    if m and int(m.group(2)) > 0:
+        return m.group(1), int(m.group(2)), int(m.group(3))
+    if LEGACY_PATTERN.match(name):
+        return name, 0, 1
+    return None
+
+
+def find_parts(raw_dir: Path) -> list[tuple[str, int, int, str]]:
+    """Raw~ にある区切り (時刻の一覧と MKV がそろっているもの). (キネクトID, 回, 区切り, 名前) の順に並べる."""
+    parts = []
+    for index_path in raw_dir.glob("*_raw_index.json"):
+        name = index_path.name[:-len("_raw_index.json")]
+        parsed = parse_name(name)
+        if parsed is None or not (raw_dir / f"{name}.mkv").exists():
+            continue
+        parts.append((*parsed, name))
+    parts.sort()
+    return parts
 
 
 def track_kinect(sdk: KinectSdk, raw_dir: Path, kinect_id: str, mode: str, gpu_id: int, model: Path,
                  max_frames: int | None, status: Status) -> dict:
+    """kinect_id: 区切りの名前 (A1_part01. 前の形式なら A)."""
     index = json.loads((raw_dir / f"{kinect_id}_raw_index.json").read_text(encoding="utf-8"))
     depth_to_room = index["depthToRoom"]
     # 骨格の時刻 = 元になった深度のタイムスタンプ. raw_index と同じ recordingTimeSec にする
@@ -288,10 +323,13 @@ def track_kinect(sdk: KinectSdk, raw_dir: Path, kinect_id: str, mode: str, gpu_i
     if unmatched:
         print(f"  注意: raw_index に無いタイムスタンプの結果が {unmatched} 件ありました (使いません)")
 
+    parsed = parse_name(kinect_id)
     return {
         "experimentName": index.get("experimentName", ""),
         "subjectName": index.get("subjectName", ""),
-        "kinectId": kinect_id,
+        "kinectId": index.get("kinectId") or (parsed[0] if parsed else kinect_id),
+        "take": index.get("take", parsed[1] if parsed else 0),
+        "part": index.get("part", parsed[2] if parsed else 1),
         "deviceIndex": index.get("deviceIndex", -1),
         "recordingStartedAt": index.get("recordingStartedAt", ""),
         "frames": frames,
@@ -303,7 +341,8 @@ def main() -> int:
     parser.add_argument("--data-root", type=Path, required=True, help="データの場所 (例 D:\\HomeExperiment)")
     parser.add_argument("--experiment", required=True, help="実験の名前")
     parser.add_argument("--subject", required=True, help="実験対象者")
-    parser.add_argument("--kinects", nargs="*", help="骨格を作るキネクト (省略時は Raw~ にある全部)")
+    parser.add_argument("--kinects", nargs="*", help="骨格を作るキネクト (A B など. 省略時は Raw~ にある全部)")
+    parser.add_argument("--takes", nargs="*", type=int, help="骨格を作る記録の回 (1 2 など. 前の形式は 0. 省略時は全部)")
     parser.add_argument("--mode", choices=list(PROCESSING_MODES), default="cuda",
                         help="骨格推定を動かす方法. cuda (既定, NVIDIA GPU) / directml / cpu (とても遅い)")
     parser.add_argument("--gpu-id", type=int, default=0,
@@ -312,9 +351,9 @@ def main() -> int:
     parser.add_argument("--sdk-tools", type=Path, default=DEFAULT_SDK_TOOLS, help="Body Tracking SDK の tools フォルダ")
     parser.add_argument("--max-frames", type=int, help="確認用: 先頭の何フレームだけ処理するか")
     parser.add_argument("--output-suffix", default="",
-                        help="確認用: <ID>_skeleton<これ>.json に書く (例 _test. シーン2〜4 は読み込まない)")
+                        help="確認用: <名前>_skeleton<これ>.json に書く (例 _test. シーン2〜4 は読み込まない)")
     parser.add_argument("--overwrite", action="store_true",
-                        help="すでに <ID>_skeleton.json があっても作り直して上書きする (付けなければ飛ばす)")
+                        help="すでに骨格があっても作り直して上書きする (付けなければ飛ばす)")
     parser.add_argument("--status-file", type=Path, help="進み具合を書き出す JSON (Unity が読む)")
     parser.add_argument("--log-file", type=Path, help="画面に出す内容をこのファイルに書く (Unity から動かすとき)")
     args = parser.parse_args()
@@ -337,10 +376,15 @@ def main() -> int:
 def run(args, status: Status) -> int:
     subject_dir = args.data_root / args.experiment / "Skeleton" / args.subject
     raw_dir = subject_dir / "Raw~"
-    kinect_ids = args.kinects or sorted(p.name[:-len("_raw_index.json")] for p in raw_dir.glob("*_raw_index.json"))
+    parts = find_parts(raw_dir) if raw_dir.exists() else []
+    if args.kinects:
+        parts = [p for p in parts if p[0] in args.kinects or p[3] in args.kinects]
+    if args.takes is not None and len(args.takes) > 0:
+        parts = [p for p in parts if p[1] in args.takes]
+    kinect_ids = [p[3] for p in parts]
     if not kinect_ids:
-        status.update(state="error", message=f"このPCに映像 (*_raw_index.json) がありません: {raw_dir}")
-        print(f"*_raw_index.json がありません: {raw_dir}")
+        status.update(state="error", message=f"このPCに映像 (*_raw_index.json と MKV) がありません: {raw_dir}")
+        print(f"*_raw_index.json と MKV がありません: {raw_dir}")
         return 1
 
     if args.lite:
@@ -352,13 +396,14 @@ def run(args, status: Status) -> int:
         print(f"骨格推定のモデルがありません: {model}")
         return 1
 
-    print(f"\n{args.experiment} / {args.subject} の骨格を作ります (キネクト {', '.join(kinect_ids)}, {args.mode})\n", flush=True)
+    print(f"\n{args.experiment} / {args.subject} の骨格を作ります ({len(kinect_ids)} 個の区切り: {', '.join(kinect_ids)}, {args.mode})\n", flush=True)
     sdk = None
     done: list[str] = []
     skipped: list[str] = []
     failed: list[str] = []
 
-    for kid in kinect_ids:
+    for number, kid in enumerate(kinect_ids, start=1):
+        status.update(index=number, count=len(kinect_ids))
         out = subject_dir / f"{kid}_skeleton{args.output_suffix}.json"
         if out.exists() and not args.overwrite:
             print(f"Kinect{kid}: 骨格がすでにあるので飛ばします ({out.name})", flush=True)
@@ -391,12 +436,12 @@ def run(args, status: Status) -> int:
         status.update(state="error", message=" / ".join(failed))
         return 1
 
-    parts = []
+    summary = []
     if done:
-        parts.append(f"Kinect {', '.join(done)} の骨格を作りました")
+        summary.append(f"{', '.join(done)} の骨格を作りました")
     if skipped:
-        parts.append(f"Kinect {', '.join(skipped)} はすでにあるので飛ばしました")
-    status.update(state="done", message=" / ".join(parts))
+        summary.append(f"{', '.join(skipped)} はすでにあるので飛ばしました")
+    status.update(state="done", message=" / ".join(summary))
     return 0
 
 

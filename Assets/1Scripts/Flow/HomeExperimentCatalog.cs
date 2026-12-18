@@ -143,7 +143,7 @@ public static class HomeExperimentCatalog
                               bool copyRoom, bool copyPoses, bool copyPointClouds, out string message)
     {
         if (!HomeExperimentPaths.IsValidRootDirectory(rootDirectory, out message) ||
-            !HomeExperimentPaths.IsValidFolderName(experimentName, out message))
+            !HomeExperimentPaths.IsValidNewName(experimentName, out message))
             return false;
 
         string experimentDir = HomeExperimentPaths.GetExperimentDirectory(rootDirectory, experimentName);

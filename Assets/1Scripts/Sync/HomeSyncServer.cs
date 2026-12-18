@@ -22,6 +22,7 @@ public class HomeSyncServer
         public string[] kinectSerials = new string[0];
         public string report = "";
         public string skeletonReport = "";
+        public string recordingStatus = "";
         public DateTime lastSeen;
     }
 
@@ -263,6 +264,9 @@ public class HomeSyncServer
 
             if (request.clientSkeletonReport != null)
                 info.skeletonReport = request.clientSkeletonReport;
+
+            if (request.clientRecordingStatus != null)
+                info.recordingStatus = request.clientRecordingStatus;
         }
     }
 

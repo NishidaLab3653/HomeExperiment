@@ -53,11 +53,13 @@ public static class HomeSceneFlow
 
     public static readonly SceneInfo Recording = new SceneInfo(RecordingScene, "記録",
         "「準備完了」を待つ",
-        "Space で開始・終了");
+        "Space で開始・終了",
+        "もう一度 Space で次の回(A2, A3 …)");
 
     public static readonly SceneInfo RecordingMulti = new SceneInfo(RecordingMultiScene, "記録(全PC)",
         "全PCの「準備完了」を待つ",
-        "Master のPCで Space:開始・終了");
+        "Master のPCで Space:開始・終了",
+        "もう一度 Space で次の回(A2, A3 …)");
 
     // 分析ページで選んだ実験・実験対象者をそのまま使う(シーン2・3の Use Shared Session)
     public static readonly SceneInfo SkeletonViewer = new SceneInfo("Assets/0Scenes/2Analysis/2HeadDirViewer.unity", "骨格の再生",
@@ -222,7 +224,7 @@ public class HomeSceneFlowOverlay : MonoBehaviour
             boxStyle = HomePanelStyle.From(GUI.skin.box);
             boxStyle.padding = new RectOffset(12, 12, 10, 10);
             titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = Color.white } };
-            textStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, normal = { textColor = Color.white } };
+            textStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, richText = true, normal = { textColor = Color.white } };
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 18 };
         }
 
@@ -249,6 +251,11 @@ public class HomeSceneFlowOverlay : MonoBehaviour
 
             if (!string.IsNullOrWhiteSpace(session.subjectName) && (scene == HomeSceneFlow.Recording || scene == HomeSceneFlow.RecordingMulti))
                 GUILayout.Label($"実験対象者: {session.subjectName}", textStyle);
+
+            // 制御PC: 全PCのキネクトの準備(記録・試し撮りのシーン)
+            if (HomeSyncSettings.Current.role == HomeSyncRole.Control &&
+                (scene == HomeSceneFlow.Recording || scene == HomeSceneFlow.RecordingMulti || scene == HomeSceneFlow.TestRecording))
+                DrawReadiness();
         }
 
         string busy = BusyReason();
@@ -264,6 +271,31 @@ public class HomeSceneFlowOverlay : MonoBehaviour
 
         GUILayout.EndVertical();
         GUILayout.EndArea();
+    }
+
+    private void DrawReadiness()
+    {
+        List<HomeKinectReadiness.Row> rows = HomeKinectReadiness.Collect(out bool allReady);
+
+        if (rows.Count == 0)
+            return;
+
+        GUILayout.Space(6);
+
+        if (HomeKinectReadiness.RecordingTrouble)
+            GUILayout.Label("<color=#F85149><b>⚠ 記録中に止まったキネクト・PC があります</b></color>", textStyle);
+        else
+            GUILayout.Label(allReady ? "<color=#3FB950><b>全キネクト 準備完了 ✓</b></color>" : "<color=#D29922><b>準備中のキネクトがあります</b></color>", textStyle);
+
+        foreach (HomeKinectReadiness.Row row in rows)
+        {
+            string color = row.ok ? "#3FB950" : row.text.StartsWith("✕") ? "#F85149" : "#D29922";
+            GUILayout.Label($"<b>{row.kinectId}</b> {row.pcName}\n  <color={color}>{row.text}</color>", textStyle);
+        }
+
+        // 記録中に起きた問題(時刻つき)
+        foreach (string line in HomeKinectReadiness.RecentIncidents(5))
+            GUILayout.Label($"<size=14><color={(line.Contains("⚠") ? "#F85149" : "#8B949E")}>{line}</color></size>", textStyle);
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "(未設定)" : value;

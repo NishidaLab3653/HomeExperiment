@@ -483,6 +483,8 @@ public class HomeSyncClient
         request.clientKinectSerials = ReportedSerials ?? new string[0];
         request.clientReport = Report ?? "";
         request.clientSkeletonReport = SkeletonReport ?? "";
+        // 記録の保存中は Unity が止まるので、メインスレッドを通さずに直接読む
+        request.clientRecordingStatus = HomeKinectReadiness.Report ?? "";
 
         using (TcpClient connection = new TcpClient())
         {

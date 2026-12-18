@@ -101,9 +101,11 @@ public static class HomeSkeletonIO
         return count > 0 ? (float)sum / count : 0f;
     }
 
-    // 実験対象者のフォルダ直下の *_skeleton.json をすべて読み込む。エラー時は空のリストを返す。
+    // 実験対象者のフォルダ直下の骨格のうち、記録の回 take のものを読み込む(キネクトごとに区切りを順につないで1本にする)。
+    // take 0 は回の番号が無い前の形式(<ID>_skeleton.json)。エラー時は空のリストを返す。
     // rootDirectory が空なら既定の Assets/Data/HomeExperiment から読む。
-    public static List<HomeSkeletonTrack> LoadSubject(string rootDirectory, string experimentName, string subjectName, string logTag)
+    // 区切りごとに別のファイルなので、長い記録でも1回に読む文字列は区切り1つ分(数十MB)で済む。
+    public static List<HomeSkeletonTrack> LoadSubject(string rootDirectory, string experimentName, string subjectName, int take, string logTag)
     {
         List<HomeSkeletonTrack> tracks = new List<HomeSkeletonTrack>();
 
@@ -133,12 +135,23 @@ public static class HomeSkeletonIO
             return tracks;
         }
 
-        string[] files = Directory.GetFiles(subjectDir, "*" + HomeExperimentPaths.SkeletonFileSuffix);
-        System.Array.Sort(files);
+        List<HomeRecordingFiles.Part> parts = HomeRecordingFiles.Find(subjectDir, HomeExperimentPaths.SkeletonFileSuffix);
+        parts.RemoveAll(p => p.take != take);
 
-        foreach (string file in files)
+        foreach (HomeRecordingFiles.Part part in parts)
         {
-            HomeSkeletonFrameList data = JsonUtility.FromJson<HomeSkeletonFrameList>(File.ReadAllText(file));
+            string file = Path.Combine(subjectDir, part.name + HomeExperimentPaths.SkeletonFileSuffix);
+            HomeSkeletonFrameList data;
+
+            try
+            {
+                data = JsonUtility.FromJson<HomeSkeletonFrameList>(File.ReadAllText(file));
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogError($"[{logTag}] 骨格を読めませんでした: {file}\n{e.Message}");
+                continue;
+            }
 
             if (data == null || data.frames == null || data.frames.Count == 0)
             {
@@ -146,30 +159,38 @@ public static class HomeSkeletonIO
                 continue;
             }
 
-            HomeSkeletonTrack track = new HomeSkeletonTrack
-            {
-                kinectId = string.IsNullOrEmpty(data.kinectId)
-                    ? Path.GetFileName(file).Replace(HomeExperimentPaths.SkeletonFileSuffix, "")
-                    : data.kinectId,
-                frames = data.frames,
-                times = new float[data.frames.Count]
-            };
-
+            string kinectId = string.IsNullOrEmpty(data.kinectId) ? part.kinectId : data.kinectId;
             bool hasRecordingTime = data.frames.Exists(f => f.recordingTimeSec != 0f);
+            HomeSkeletonTrack track = tracks.Find(t => t.kinectId == kinectId);
+
+            if (track == null)
+            {
+                track = new HomeSkeletonTrack { kinectId = kinectId, frames = new List<HomeSkeletonFrame>(), times = new float[0] };
+                tracks.Add(track);
+            }
+
+            // 区切りは同じ回の中で時刻が通しなので、そのまま後ろにつなぐ
+            int offset = track.frames.Count;
+            track.frames.AddRange(data.frames);
+            float[] times = new float[track.frames.Count];
+            System.Array.Copy(track.times, times, offset);
 
             for (int i = 0; i < data.frames.Count; i++)
             {
-                track.times[i] = hasRecordingTime
+                times[offset + i] = hasRecordingTime
                     ? data.frames[i].recordingTimeSec
                     : data.frames[i].normalizedTimestampTicks * 1e-7f;
             }
 
-            tracks.Add(track);
-            Debug.Log($"[{logTag}] Kinect{track.kinectId}: {data.frames.Count} frames, {track.Duration:F1}s ({file})");
+            track.times = times;
+            Debug.Log($"[{logTag}] Kinect{kinectId}: {data.frames.Count} frames ({file})");
         }
 
+        foreach (HomeSkeletonTrack track in tracks)
+            Debug.Log($"[{logTag}] Kinect{track.kinectId} の {HomeRecordingFiles.TakeLabel(take)}: {track.frames.Count} frames, {track.Duration:F1}s");
+
         if (tracks.Count == 0)
-            Debug.LogError($"[{logTag}] *{HomeExperimentPaths.SkeletonFileSuffix} が見つかりません: {subjectDir}");
+            Debug.LogError($"[{logTag}] {HomeRecordingFiles.TakeLabel(take)}の骨格(*{HomeExperimentPaths.SkeletonFileSuffix})が見つかりません: {subjectDir}");
 
         return tracks;
     }

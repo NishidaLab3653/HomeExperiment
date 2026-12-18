@@ -56,6 +56,9 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
              "30fps でフレームが抜ける(PCの負荷が足りない)ときは 15fps にすると、間隔が一定で安定しやすい。\n" +
              "カラー 3072p は 30fps に対応していないので、そのときは自動で 15fps にする。プレイ開始前に設定する。")]
     [SerializeField] private Microsoft.Azure.Kinect.Sensor.FPS cameraFps = Microsoft.Azure.Kinect.Sensor.FPS.FPS30;
+    [Tooltip("Record Raw Mkv のとき、1回の記録をこの分数ごとに別の MKV に分けて保存する(A1_part01.mkv, A1_part02.mkv …)。\n" +
+             "途中で落ちても失うのは書いている途中の区切りだけになり、骨格を作るときも1ファイルが大きくなりすぎない。0 なら分けない。")]
+    [SerializeField] private float rawPartMinutes = 10f;
 
     [Header("Input")]
     [SerializeField] private KeyCode toggleKey = KeyCode.Space;
@@ -75,6 +78,9 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
     public string SubjectName => isRecording ? recordingSubjectName : HomeSharedSession.SubjectName(useSharedSession, subjectName);
 
     private string recordingSubjectName;
+    // 記録中の回(1, 2, …。HomeRecordingFiles)
+    private int recordingTake;
+    public int RecordingTake => recordingTake;
 
     // 同期(コントロールパネル)を使っているPCでは、このPCの設定のキネクトの表を使う
     private HomeKinectDeviceIndex[] KinectTable => HomeSharedSession.KinectTable(useSharedSession, kinectDeviceIndices);
@@ -220,10 +226,11 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
         recordingStartedAt = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
 
         string rawDir = HomeExperimentPaths.GetRawDirectory(DataRootDirectory, env.ExperimentName, subjectName);
+        string subjectDir = HomeExperimentPaths.GetSubjectDirectory(DataRootDirectory, env.ExperimentName, subjectName);
         bool anyRaw = activeRecorders.Exists(r => r.recordRawMkv);
 
-        if (anyRaw)
-            BackupPreviousRaw(rawDir);
+        // 記録の回。前の回のファイルは消さずに残し、続きの番号で保存する(A1, A2 …)
+        recordingTake = HomeRecordingFiles.NextTake(subjectDir, rawDir);
 
         foreach (HomeSkeletonRecorder recorder in activeRecorders)
         {
@@ -234,12 +241,12 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
                 recordingStartedAt = recordingStartedAt
             };
 
-            recorder.BeginRecording(recordingStartClock, anyRaw ? rawDir : null, rawInfo);
+            recorder.BeginRecording(recordingStartClock, anyRaw ? rawDir : null, rawInfo, recordingTake, Mathf.Max(0f, rawPartMinutes) * 60.0);
         }
 
         recordingSubjectName = subjectName;
         isRecording = true;
-        SetMessage($"記録開始: {env.ExperimentName} / {subjectName} (キネクト {activeRecorders.Count} 台)", false);
+        SetMessage($"記録開始: {env.ExperimentName} / {subjectName} の {HomeRecordingFiles.TakeLabel(recordingTake)} (キネクト {activeRecorders.Count} 台)", false);
     }
 
     public void StopAndSave()
@@ -253,8 +260,10 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
         string subjectDir = HomeExperimentPaths.GetSubjectDirectory(DataRootDirectory, env.ExperimentName, subjectName);
         Directory.CreateDirectory(subjectDir);
 
-        string backupSuffix = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
         StringBuilder summary = new StringBuilder();
+
+        // 保存のあいだ Unity が止まるので、先に制御PCへ「保存中」と伝わるようにしておく
+        HomeKinectReadiness.MarkSaving(activeRecorders.ConvertAll(r => r.KinectId));
 
         foreach (HomeSkeletonRecorder recorder in activeRecorders)
         {
@@ -268,23 +277,11 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
                 continue;
             }
 
-            string path = HomeExperimentPaths.GetSkeletonPath(DataRootDirectory, env.ExperimentName, subjectName, recorder.KinectId);
-
-            // 同じ実験対象者で撮り直した場合、前のデータは上書きせず名前を変えて残す
-            if (File.Exists(path))
-            {
-                string backupPath = Path.Combine(subjectDir, $"{recorder.KinectId}_skeleton_old_{backupSuffix}.json");
-
-                try
-                {
-                    File.Move(path, backupPath);
-                    Debug.LogWarning($"[HomeSkeletonRecordingController] 既存のファイルを退避しました: {backupPath}");
-                }
-                catch (System.Exception e)
-                {
-                    Debug.LogError($"[HomeSkeletonRecordingController] 既存のファイルを退避できませんでした(上書きされます): {path}\n{e}");
-                }
-            }
+            // 記録中に作った骨格。映像も記録したときは、分析ページで映像から区切りごとに作り直すので、別の名前で残すだけにする
+            string name = recorder.recordRawMkv
+                ? $"{HomeRecordingFiles.TakeName(recorder.KinectId, recordingTake)}_live"
+                : HomeRecordingFiles.PartName(recorder.KinectId, recordingTake, 1);
+            string path = Path.Combine(subjectDir, name + HomeExperimentPaths.SkeletonFileSuffix);
 
             HomeSkeletonFrameList data = new HomeSkeletonFrameList
             {
@@ -312,37 +309,7 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
         activeRecorders.Clear();
         HomeExperimentPaths.RefreshAssetDatabase();
 
-        SetMessage($"記録終了 ({duration:F1}s):{summary} → {subjectDir}", false);
-    }
-
-    // 同じ実験対象者で撮り直した場合、前の生データは上書きせず Raw~/old_<日時>/ に移して残す
-    private static void BackupPreviousRaw(string rawDir)
-    {
-        if (!Directory.Exists(rawDir))
-            return;
-
-        string[] files = Directory.GetFiles(rawDir);
-
-        if (files.Length == 0)
-            return;
-
-        string backupDir = Path.Combine(rawDir, $"old_{System.DateTime.Now:yyyyMMdd_HHmmss}");
-        Directory.CreateDirectory(backupDir);
-
-        foreach (string file in files)
-        {
-            try
-            {
-                File.Move(file, Path.Combine(backupDir, Path.GetFileName(file)));
-            }
-            catch (System.Exception e)
-            {
-                // 1ファイルの退避に失敗しても記録の開始自体は止めない(ここで例外が飛ぶと StartRecording ごと失敗する)
-                Debug.LogError($"[HomeSkeletonRecordingController] 既存の生データを退避できませんでした: {file}\n{e}");
-            }
-        }
-
-        Debug.LogWarning($"[HomeSkeletonRecordingController] 既存の生データを退避しました: {backupDir}");
+        SetMessage($"記録終了 {HomeRecordingFiles.TakeLabel(recordingTake)} ({duration:F1}s):{summary} → {subjectDir}", false);
     }
 
     private void SetMessage(string message, bool isError)
@@ -374,7 +341,7 @@ public class HomeSkeletonRecordingController : MonoBehaviour, IHomeDataRootProvi
             text.AppendLine($"制御PCで実験の名前が {HomeSession.Current.experimentName} に変わりました。プレイし直してください。");
 
         if (isRecording)
-            text.AppendLine($"● 記録中 {HomeSkeletonRecorder.ClockSeconds - recordingStartClock:F1}s   [{toggleKey}]で終了");
+            text.AppendLine($"● 記録中 {HomeRecordingFiles.TakeLabel(recordingTake)} {HomeSkeletonRecorder.ClockSeconds - recordingStartClock:F1}s   [{toggleKey}]で終了(もう一度 [{toggleKey}] で次の回を記録)");
         else
             text.AppendLine($"待機中   [{toggleKey}]で記録開始");
 

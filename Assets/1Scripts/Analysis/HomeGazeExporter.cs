@@ -41,6 +41,9 @@ public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider, IHomeShare
     [Header("Subject")]
     [HomeExperimentFolder(HomeExperimentFolderAttribute.Kind.Subject)]
     [SerializeField] private string subjectName = "";
+    [Tooltip("記録の回(1, 2, …)。この回の骨格(区切りをつないだもの)を読み、結果は <実験対象者>/Take<回>/ に保存する。\n" +
+             "0 は回の番号が無い前の形式(<ID>_skeleton.json, 結果は <実験対象者>/ の直下)。共有セッションを使うときは分析ページで選んだ回。")]
+    [SerializeField] private int take = 1;
     [Tooltip("オンにすると、シーンマネージャー(同期)を使っているPCでは、上の Data Root Directory・実験対象者と HomeEnvLoader の実験の名前の代わりに\n" +
              "シーンマネージャーの分析ページで選んだ実験・実験対象者と、このPCのデータの場所を使う。同期を使っていないPCではインスペクターの値を使う。")]
     [SerializeField] private bool useSharedSession = true;
@@ -137,7 +140,11 @@ public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider, IHomeShare
         {
             dataRootDirectory = HomeSharedSession.DataRootDirectory(true, dataRootDirectory);
             subjectName = HomeSharedSession.SubjectName(true, subjectName);
+            take = HomeSharedSession.Take(true, take);
         }
+
+        // 統合・解析の結果の保存先(Filtered/, Analysis/)を、この回のフォルダにする
+        HomeExperimentPaths.CurrentTake = take;
     }
 
     private void Start()
@@ -317,7 +324,7 @@ public class HomeGazeExporter : MonoBehaviour, IHomeDataRootProvider, IHomeShare
 
     private void LoadKinect()
     {
-        foreach (HomeSkeletonTrack track in HomeSkeletonIO.LoadSubject(dataRootDirectory, env.ExperimentName, subjectName, "HomeGazeExporter"))
+        foreach (HomeSkeletonTrack track in HomeSkeletonIO.LoadSubject(dataRootDirectory, env.ExperimentName, subjectName, take, "HomeGazeExporter"))
         {
             if (track.kinectId != kinectId.Trim())
                 continue;

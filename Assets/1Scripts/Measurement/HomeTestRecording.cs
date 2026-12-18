@@ -368,6 +368,9 @@ public class HomeTestRecording : MonoBehaviour
         StringBuilder result = new StringBuilder($"試し撮り {testCount} ({seconds:F1} 秒, {cameraFps}, カラー {rawColorResolution}, 骨格 {(recordSkeleton ? "あり" : "なし")}):");
         bool allOk = true;
 
+        // 保存のあいだ Unity が止まるので、先に制御PCへ「保存中」と伝わるようにしておく
+        HomeKinectReadiness.MarkSaving(units.ConvertAll(u => u.kinect.KinectId));
+
         foreach (Unit unit in units)
         {
             if (!unit.began || unit.recorder == null)
@@ -431,7 +434,7 @@ public class HomeTestRecording : MonoBehaviour
 
             foreach (string id in kinectIds)
             {
-                HomeMkvVideo video = HomeMkvVideo.Open(dir, id, out string e);
+                HomeMkvVideo video = HomeMkvVideo.Open(dir, id, 0, out string e);
 
                 if (video != null)
                     opened.Add(video);

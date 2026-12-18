@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using UnityEngine;
 
-// シーン1で記録した生データ(Raw~/<ID>.mkv)のカラー映像を、骨格データと同じ時刻(recordingTimeSec)で表示するための読み込み。
+// シーン1で記録した生データ(Raw~/<ID><回>_part01.mkv …)のカラー映像を、骨格データと同じ時刻(recordingTimeSec)で表示するための読み込み。
+// 1回の記録が区切り(10分ごと)に分かれていれば、全部開いて時刻で切り替える。
 // シーン6(6ArrivalCheck)で使う。
 //
 // 時刻の対応は <ID>_raw_index.json(各フレームの recordingTimeSec とキネクト本体のタイムスタンプ)で取り、
@@ -13,6 +15,7 @@ using UnityEngine;
 public class HomeMkvVideo : IDisposable
 {
     public string KinectId { get; }
+    // 開いている MKV(区切りが複数あれば最初のもの)
     public string Path { get; }
     public Texture2D Texture { get; private set; }
     // 今の表示しているフレームの recordingTimeSec(まだ無ければ NaN)
@@ -21,74 +24,105 @@ public class HomeMkvVideo : IDisposable
     public float LastTime { get; }
     public string Error { get; private set; } = "";
 
+    // 回の全区切りのフレームを時刻の順に並べたもの
     private readonly float[] indexTime;
     private readonly long[] indexColorUsec;
+    private readonly int[] indexPart;
+    private readonly IntPtr[] handles;
     private readonly Thread thread;
     private readonly object bufferLock = new object();
     private readonly AutoResetEvent wake = new AutoResetEvent(false);
     private volatile bool running = true;
-    private long targetUsec = -1;
+    private long targetIndex = -1;
     private byte[] pendingJpeg;
-    private long pendingUsec;
+    private float pendingTime;
     private bool hasPending;
 
+    // キネクト kinectId の記録の回 take(0 は回の番号が無い前の形式 <ID>.mkv)を開く。区切りが複数あれば全部つなぐ。
     // 開けなければ null(理由は error)
-    public static HomeMkvVideo Open(string rawDirectory, string kinectId, out string error)
+    public static HomeMkvVideo Open(string rawDirectory, string kinectId, int take, out string error)
     {
         error = "";
-        string mkv = System.IO.Path.Combine(rawDirectory, $"{kinectId}.mkv");
-        string indexPath = System.IO.Path.Combine(rawDirectory, $"{kinectId}_raw_index.json");
+        List<HomeRecordingFiles.Part> parts = HomeRecordingFiles.FindRecorded(rawDirectory);
+        parts.RemoveAll(p => p.kinectId != kinectId || p.take != take);
 
-        if (!File.Exists(mkv) || !File.Exists(indexPath))
+        if (parts.Count == 0)
         {
-            error = $"Kinect{kinectId} の MKV / raw_index.json がありません: {rawDirectory}";
+            error = $"Kinect{kinectId} の{HomeRecordingFiles.TakeLabel(take)}の MKV / raw_index.json がありません: {rawDirectory}";
             return null;
         }
 
-        foreach (char c in mkv)
+        List<HomeRawIndex> indices = new List<HomeRawIndex>();
+        List<IntPtr> handles = new List<IntPtr>();
+        string firstPath = "";
+
+        foreach (HomeRecordingFiles.Part part in parts)
         {
-            if (c > 127)
-            {
+            string mkv = System.IO.Path.Combine(rawDirectory, part.name + HomeRecordingFiles.MkvExtension);
+            string indexPath = System.IO.Path.Combine(rawDirectory, part.name + HomeRecordingFiles.RawIndexSuffix);
+
+            if (!HomeExperimentPaths.IsAsciiPath(mkv))
                 error = $"MKV のパスに英数字以外が入っているため開けません(k4arecord の制限): {mkv}";
-                return null;
+            else
+            {
+                HomeRawIndex index = JsonUtility.FromJson<HomeRawIndex>(File.ReadAllText(indexPath));
+
+                if (index == null || index.frames == null || index.frames.Count == 0)
+                    error = $"raw_index.json にフレームがありません: {indexPath}";
+                else if (k4a_playback_open(mkv, out IntPtr handle) != 0)
+                    error = $"MKV を開けませんでした: {mkv}";
+                else
+                {
+                    indices.Add(index);
+                    handles.Add(handle);
+
+                    if (firstPath.Length == 0)
+                        firstPath = mkv;
+
+                    continue;
+                }
             }
-        }
 
-        HomeRawIndex index = JsonUtility.FromJson<HomeRawIndex>(File.ReadAllText(indexPath));
+            // 1つでも開けなければ、開いたものを閉じてやめる
+            foreach (IntPtr opened in handles)
+                k4a_playback_close(opened);
 
-        if (index == null || index.frames == null || index.frames.Count == 0)
-        {
-            error = $"raw_index.json にフレームがありません: {indexPath}";
             return null;
         }
 
-        if (k4a_playback_open(mkv, out IntPtr handle) != 0)
-        {
-            error = $"MKV を開けませんでした: {mkv}";
-            return null;
-        }
-
-        return new HomeMkvVideo(kinectId, mkv, handle, index);
+        return new HomeMkvVideo(kinectId, firstPath, handles.ToArray(), indices);
     }
 
-    private HomeMkvVideo(string kinectId, string path, IntPtr handle, HomeRawIndex index)
+    private HomeMkvVideo(string kinectId, string path, IntPtr[] handles, List<HomeRawIndex> indices)
     {
         KinectId = kinectId;
         Path = path;
-        int n = index.frames.Count;
+        this.handles = handles;
+        int n = 0;
+
+        foreach (HomeRawIndex index in indices)
+            n += index.frames.Count;
+
         indexTime = new float[n];
         indexColorUsec = new long[n];
+        indexPart = new int[n];
+        int k = 0;
 
-        for (int i = 0; i < n; i++)
+        for (int p = 0; p < indices.Count; p++)
         {
-            indexTime[i] = index.frames[i].recordingTimeSec;
-            indexColorUsec[i] = index.frames[i].colorTimestampUsec >= 0 ? index.frames[i].colorTimestampUsec : index.frames[i].depthTimestampUsec;
+            foreach (HomeRawFrame frame in indices[p].frames)
+            {
+                indexTime[k] = frame.recordingTimeSec;
+                indexColorUsec[k] = frame.colorTimestampUsec >= 0 ? frame.colorTimestampUsec : frame.depthTimestampUsec;
+                indexPart[k] = p;
+                k++;
+            }
         }
 
         FirstTime = indexTime[0];
         LastTime = indexTime[n - 1];
         Texture = new Texture2D(2, 2, TextureFormat.RGB24, false);
-        thread = new Thread(() => ReadLoop(handle)) { IsBackground = true, Name = $"HomeMkvVideo_{kinectId}" };
+        thread = new Thread(ReadLoop) { IsBackground = true, Name = $"HomeMkvVideo_{kinectId}" };
         thread.Start();
     }
 
@@ -110,9 +144,8 @@ public class HomeMkvVideo : IDisposable
         }
 
         i = Mathf.Clamp(i, 0, indexTime.Length - 1);
-        long usec = indexColorUsec[i];
 
-        if (Interlocked.Exchange(ref targetUsec, usec) != usec)
+        if (Interlocked.Exchange(ref targetIndex, i) != i)
             wake.Set();
 
         return true;
@@ -122,7 +155,7 @@ public class HomeMkvVideo : IDisposable
     public void UpdateTexture()
     {
         byte[] jpeg;
-        long usec;
+        float time;
 
         lock (bufferLock)
         {
@@ -130,37 +163,28 @@ public class HomeMkvVideo : IDisposable
                 return;
 
             jpeg = pendingJpeg;
-            usec = pendingUsec;
+            time = pendingTime;
             hasPending = false;
         }
 
         if (Texture.LoadImage(jpeg, false))
-            ShownTime = TimeOf(usec);
-    }
-
-    private float TimeOf(long usec)
-    {
-        int i = Array.BinarySearch(indexColorUsec, usec);
-
-        if (i < 0)
-            i = Mathf.Clamp(~i, 0, indexColorUsec.Length - 1);
-
-        return indexTime[i] + (usec - indexColorUsec[i]) * 1e-6f;
+            ShownTime = time;
     }
 
     // ------------------------------------------------------------
     // 読み込み(別スレッド)
     // ------------------------------------------------------------
-    private void ReadLoop(IntPtr handle)
+    private void ReadLoop()
     {
-        long current = -1;   // 最後に読んだカラーのタイムスタンプ
-        long served = -1;    // 最後に応えた target
+        int currentPart = -1; // 今読んでいる区切り
+        long current = -1;    // 最後に読んだカラーのタイムスタンプ
+        long served = -1;     // 最後に応えた target
 
         try
         {
             while (running)
             {
-                long target = Interlocked.Read(ref targetUsec);
+                long target = Interlocked.Read(ref targetIndex);
 
                 if (target < 0 || target == served)
                 {
@@ -168,12 +192,19 @@ public class HomeMkvVideo : IDisposable
                     continue;
                 }
 
-                // 戻るとき・1 秒より先へ飛ぶときはシークする。それ以外は順に読む
-                if (current < 0 || target < current - 1000 || target - current > 1_000_000)
+                int part = indexPart[target];
+                long targetUsec = indexColorUsec[target];
+                IntPtr handle = handles[part];
+
+                // 別の区切り・戻るとき・1 秒より先へ飛ぶときはシークする。それ以外は順に読む
+                if (part != currentPart || current < 0 || targetUsec < current - 1000 || targetUsec - current > 1_000_000)
                 {
-                    if (k4a_playback_seek_timestamp(handle, Math.Max(target - 1000, 0), SeekDeviceTime) != 0)
+                    currentPart = part;
+
+                    if (k4a_playback_seek_timestamp(handle, Math.Max(targetUsec - 1000, 0), SeekDeviceTime) != 0)
                     {
                         Error = "MKV をシークできませんでした";
+                        current = -1;
                         wake.WaitOne(200);
                         continue;
                     }
@@ -204,7 +235,7 @@ public class HomeMkvVideo : IDisposable
                             long usec = (long)k4a_image_get_device_timestamp_usec(image);
                             current = usec;
 
-                            if (usec + 1000 < target && Interlocked.Read(ref targetUsec) == target)
+                            if (usec + 1000 < targetUsec && Interlocked.Read(ref targetIndex) == target)
                                 continue;
 
                             int size = (int)k4a_image_get_size(image).ToUInt64();
@@ -214,7 +245,7 @@ public class HomeMkvVideo : IDisposable
                             lock (bufferLock)
                             {
                                 pendingJpeg = jpeg;
-                                pendingUsec = usec;
+                                pendingTime = indexTime[target] + (usec - targetUsec) * 1e-6f;
                                 hasPending = true;
                             }
 
@@ -240,7 +271,8 @@ public class HomeMkvVideo : IDisposable
         }
         finally
         {
-            k4a_playback_close(handle);
+            foreach (IntPtr handle in handles)
+                k4a_playback_close(handle);
         }
     }
 

@@ -122,6 +122,9 @@ public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider, IHomeShare
     [Header("Subject")]
     [HomeExperimentFolder(HomeExperimentFolderAttribute.Kind.Subject)]
     [SerializeField] private string subjectName = "";
+    [Tooltip("記録の回(1, 2, …)。この回の骨格(区切りをつないだもの)を読み、結果は <実験対象者>/Take<回>/ に保存する。\n" +
+             "0 は回の番号が無い前の形式(<ID>_skeleton.json, 結果は <実験対象者>/ の直下)。共有セッションを使うときは分析ページで選んだ回。")]
+    [SerializeField] private int take = 1;
     [Tooltip("オンにすると、シーンマネージャー(同期)を使っているPCでは、上の Data Root Directory・実験対象者と HomeEnvLoader の実験の名前の代わりに\n" +
              "シーンマネージャーの分析ページで選んだ実験・実験対象者と、このPCのデータの場所を使う。同期を使っていないPCではインスペクターの値を使う。")]
     [SerializeField] private bool useSharedSession = true;
@@ -251,7 +254,11 @@ public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider, IHomeShare
         {
             dataRootDirectory = HomeSharedSession.DataRootDirectory(true, dataRootDirectory);
             subjectName = HomeSharedSession.SubjectName(true, subjectName);
+            take = HomeSharedSession.Take(true, take);
         }
+
+        // 統合・解析の結果の保存先(Filtered/, Analysis/)を、この回のフォルダにする
+        HomeExperimentPaths.CurrentTake = take;
     }
 
     private void Start()
@@ -319,19 +326,18 @@ public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider, IHomeShare
             return;
         }
 
-        foreach (string path in Directory.GetFiles(rawDirectory, "*_raw_index.json"))
+        // この回の映像があるキネクト(区切りが複数あれば HomeMkvVideo がつなぐ)
+        foreach (HomeRecordingFiles.Part part in HomeRecordingFiles.FindRecorded(rawDirectory))
         {
-            string id = Path.GetFileName(path).Replace("_raw_index.json", "");
-
-            if (File.Exists(Path.Combine(rawDirectory, $"{id}.mkv")))
-                videoKinects.Add(id);
+            if (part.take == take && !videoKinects.Contains(part.kinectId))
+                videoKinects.Add(part.kinectId);
         }
 
         videoKinects.Sort();
 
         if (videoKinects.Count == 0)
         {
-            videoError = $"生データの MKV がありません: {rawDirectory}";
+            videoError = $"{HomeRecordingFiles.TakeLabel(take)}の生データの MKV がありません: {rawDirectory}";
             return;
         }
 
@@ -342,7 +348,7 @@ public class HomeArrivalCheck : MonoBehaviour, IHomeDataRootProvider, IHomeShare
     private void OpenVideo(string kinectId)
     {
         video?.Dispose();
-        video = HomeMkvVideo.Open(rawDirectory, kinectId, out videoError);
+        video = HomeMkvVideo.Open(rawDirectory, kinectId, take, out videoError);
 
         if (video != null)
             Debug.Log($"[HomeArrivalCheck] Kinect{kinectId} の映像を表示します: {video.Path}");

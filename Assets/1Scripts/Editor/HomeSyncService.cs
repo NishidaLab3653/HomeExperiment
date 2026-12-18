@@ -110,6 +110,9 @@ public static class HomeSyncService
 
         HomeSyncStatus.Running = server != null || client != null;
 
+        // このPCのキネクトの準備・記録の状態(録画PCは制御PCへ送る。制御PCは自分の画面に出す)
+        HomeKinectReadiness.Update();
+
         // 制御PCからの「点群を撮る」(制御PC自身のキネクトも同じように撮る)
         if (server != null || client != null)
         {
@@ -161,7 +164,7 @@ public static class HomeSyncService
             HomeSyncStatus.Clients = server.GetClients().ConvertAll(c => new HomeSyncStatus.ClientInfo
             {
                 name = c.name, address = c.address, status = c.status, kinectSerials = c.kinectSerials, report = c.report,
-                skeletonReport = c.skeletonReport, lastSeen = c.lastSeen
+                skeletonReport = c.skeletonReport, recordingStatus = c.recordingStatus, lastSeen = c.lastSeen
             });
             Drain(server.Logs);
         }

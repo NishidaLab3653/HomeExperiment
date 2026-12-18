@@ -523,6 +523,9 @@ public class HomeRawIndex
     // シーン0で位置を合わせたキネクトと同じ個体かはこれで確認する。
     public string serialNumber;
     public string recordingStartedAt;
+    // 記録の回(1, 2, …。0 は回の番号が無い前の形式・試し撮り)と、回の中の区切り(1 から)。HomeRecordingFiles を参照
+    public int take;
+    public int part;
 
     public string mkvFile;
     public string calibrationFile;

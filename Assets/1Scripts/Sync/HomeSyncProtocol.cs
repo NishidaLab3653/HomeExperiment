@@ -266,6 +266,8 @@ public class HomeSyncRequest
     public string clientReport;
     // 録画PCの骨格作成の進み具合(制御PCの分析の画面に出す)
     public string clientSkeletonReport;
+    // 録画PCのキネクトの準備・記録の状態(HomeKinectReadiness.Report。制御PCの記録・試し撮りの画面に出す)
+    public string clientRecordingStatus;
     public string experiment;
     public string path;
     public string guid;

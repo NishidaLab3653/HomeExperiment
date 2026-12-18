@@ -38,6 +38,9 @@ public static class HomeSkeletonJob
     {
         public string state = "";
         public string kinect = "";
+        // 何個目の区切りか / 区切りの数
+        public int index;
+        public int count;
         public int frame;
         public int total;
         public float fps;
@@ -174,32 +177,39 @@ public static class HomeSkeletonJob
         job.result = "";
         Save();
 
-        report = $"骨格: 準備中…(Kinect {string.Join(", ", kinects)})";
-        HomeSyncStatus.AddLog($"骨格を作り始めました: {experiment} / {subject} (Kinect {string.Join(", ", kinects)})");
+        report = $"骨格: 準備中…({Summarize(kinects)})";
+        HomeSyncStatus.AddLog($"骨格を作り始めました: {experiment} / {subject} ({Summarize(kinects)})");
     }
 
-    // Raw~ にある映像のキネクト(<ID>_raw_index.json と、それが指す MKV がそろっているもの)
-    public static string[] FindRecordedKinects(string rawDir)
+    // Raw~ にある映像の区切りの名前(A1_part01 など。時刻の一覧と MKV がそろっているもの)
+    public static string[] FindRecordedKinects(string rawDir) =>
+        HomeRecordingFiles.FindRecorded(rawDir).ConvertAll(p => p.name).ToArray();
+
+    // 区切りの名前の一覧を短くする(「Kinect A, B の 1〜2回目(12 個)」)
+    private static string Summarize(string[] names)
     {
-        List<string> ids = new List<string>();
+        if (names == null || names.Length == 0)
+            return "なし";
 
-        if (!Directory.Exists(rawDir))
-            return ids.ToArray();
+        List<string> kinects = new List<string>();
+        List<int> takes = new List<int>();
 
-        foreach (string file in Directory.GetFiles(rawDir, "*" + RawIndexSuffix))
+        foreach (string name in names)
         {
-            string id = Path.GetFileName(file);
-            id = id.Substring(0, id.Length - RawIndexSuffix.Length);
+            if (!HomeRecordingFiles.TryParse(name, out HomeRecordingFiles.Part part))
+                continue;
 
-            if (File.Exists(Path.Combine(rawDir, id + ".mkv")))
-                ids.Add(id);
+            if (!kinects.Contains(part.kinectId))
+                kinects.Add(part.kinectId);
+
+            if (!takes.Contains(part.take))
+                takes.Add(part.take);
         }
 
-        ids.Sort(StringComparer.Ordinal);
-        return ids.ToArray();
+        takes.Sort();
+        string takeText = takes.Count == 0 ? "" : takes.Count == 1 ? $" の {HomeRecordingFiles.TakeLabel(takes[0])}" : $" の {takes.Count} 回分";
+        return $"Kinect {string.Join(", ", kinects)}{takeText}・{names.Length} 個";
     }
-
-    public const string RawIndexSuffix = "_raw_index.json";
 
     private static void Watch(JobState job)
     {
@@ -208,7 +218,7 @@ public static class HomeSkeletonJob
 
         if (alive)
         {
-            report = status == null ? $"骨格: 準備中…(Kinect {string.Join(", ", job.kinects ?? new string[0])})" : Describe(status);
+            report = status == null ? $"骨格: 準備中…({Summarize(job.kinects)})" : Describe(status);
             return;
         }
 
@@ -216,8 +226,8 @@ public static class HomeSkeletonJob
 
         if (status != null && status.state == "done")
         {
-            string made = status.done != null && status.done.Length > 0 ? $"✓ Kinect {string.Join(", ", status.done)}" : "";
-            string kept = status.skipped != null && status.skipped.Length > 0 ? $"Kinect {string.Join(", ", status.skipped)} はすでにあるので飛ばしました" : "";
+            string made = status.done != null && status.done.Length > 0 ? $"✓ {Summarize(status.done)} を作りました" : "";
+            string kept = status.skipped != null && status.skipped.Length > 0 ? $"{status.skipped.Length} 個はすでにあるので飛ばしました" : "";
             string text = string.Join(" / ", Array.FindAll(new[] { made, kept }, t => t.Length > 0));
             Finish(job, $"骨格 {DateTime.Now:HH:mm}: {text}");
             HomeSyncStatus.AddLog($"骨格: {job.experiment} / {job.subject} {text}");
@@ -238,9 +248,9 @@ public static class HomeSkeletonJob
         if (status.total > 0 && status.frame > 0)
         {
             float rest = status.fps > 0 ? (status.total - status.frame) / status.fps / 60f : 0f;
-            string doneText = status.done != null && status.done.Length > 0 ? $"(済 {string.Join(", ", status.done)})" : "";
-            return $"骨格: Kinect {status.kinect} {status.frame:N0}/{status.total:N0} フレーム" +
-                   $"({status.fps:F1} fps, 残り約 {Mathf.CeilToInt(rest)} 分){doneText}";
+            string position = status.count > 0 ? $" [{status.index}/{status.count}]" : "";
+            return $"骨格:{position} {status.kinect} {status.frame:N0}/{status.total:N0} フレーム" +
+                   $"({status.fps:F1} fps, この区切りの残り約 {Mathf.CeilToInt(rest)} 分)";
         }
 
         return string.IsNullOrEmpty(status.message) ? "骨格: 準備中…" : $"骨格: {status.message}";

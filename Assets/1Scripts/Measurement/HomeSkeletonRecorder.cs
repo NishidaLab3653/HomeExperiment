@@ -71,6 +71,8 @@ public class HomeSkeletonRecorder : MonoBehaviour
     public string KinectId => Kinect.KinectId;
     public HomeKinect Kinect => kinect != null ? kinect : (kinect = GetComponent<HomeKinect>());
     public bool IsReady { get; private set; }
+    // キネクトを開けなかったときの理由(開けていれば null)。制御PCの準備完了の表示に使う
+    public string StartError { get; private set; }
 
     public int LatestBodyCount => latestBodyCount;
 
@@ -89,6 +91,11 @@ public class HomeSkeletonRecorder : MonoBehaviour
     public int RecordedFrameCount
     {
         get { lock (frameLock) return frames.Count; }
+    }
+
+    public bool IsRecording
+    {
+        get { lock (frameLock) return isRecording; }
     }
 
     private void Start()
@@ -137,6 +144,7 @@ public class HomeSkeletonRecorder : MonoBehaviour
         catch (Exception e)
         {
             Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId} (device {deviceIndex}) を開始できませんでした。\n{e}");
+            StartError = e.Message;
             DisposeDevice();
             return;
         }
@@ -243,7 +251,9 @@ public class HomeSkeletonRecorder : MonoBehaviour
     // Recording control (main thread)
     // ------------------------------------------------------------
     // rawDir: recordRawMkv のときに生データを書き出すフォルダ(Skeleton/<実験対象者>/Raw~)
-    public void BeginRecording(double startClockSeconds, string rawDir = null, HomeRawIndex rawInfo = null)
+    // take: 記録の回(1, 2, …)。0 なら回の番号を付けず <ID>.mkv 1つに書く(試し撮り)。
+    // partSeconds: 回のときに、この秒数ごとに MKV を分ける(<ID><回>_part01.mkv, _part02.mkv …)。0 なら分けない
+    public void BeginRecording(double startClockSeconds, string rawDir = null, HomeRawIndex rawInfo = null, int take = 0, double partSeconds = 0)
     {
         lock (frameLock)
         {
@@ -260,7 +270,7 @@ public class HomeSkeletonRecorder : MonoBehaviour
             captureTimings = new List<CaptureTiming>();
 
         if (recordRawMkv && rawDir != null)
-            OpenRawRecording(rawDir, rawInfo ?? new HomeRawIndex());
+            OpenRawRecording(rawDir, rawInfo ?? new HomeRawIndex(), take, partSeconds);
     }
 
     public List<HomeSkeletonFrame> EndRecording()
@@ -279,6 +289,12 @@ public class HomeSkeletonRecorder : MonoBehaviour
     public int RawFrameCount
     {
         get { RawSession session = rawSession; return session != null ? session.writtenCount : 0; }
+    }
+
+    // 今書いている MKV の名前(A1_part02 など。記録していなければ空)
+    public string RawPartName
+    {
+        get { RawSession session = rawSession; return session != null ? session.partName : ""; }
     }
 
     // ------------------------------------------------------------
@@ -340,9 +356,18 @@ public class HomeSkeletonRecorder : MonoBehaviour
     private class RawSession
     {
         public HomeMkvWriter writer;
+        // 回の共通の情報(フレームは持たない)。区切りごとにこれを写して raw_index.json にする
+        public HomeRawIndex template;
         public HomeRawIndex index;
         public string directory;
-        public string finalPath;
+        public int take;
+        public double partSeconds;
+        public int partNumber;
+        public string partName;
+        public float partStartTime = float.NaN;
+        // 日本語を含むパスに書けないため別の場所に書いた MKV(終了時に移す): 書いた場所 → 本来の場所
+        public readonly List<KeyValuePair<string, string>> pendingMoves = new List<KeyValuePair<string, string>>();
+        public readonly List<string> savedParts = new List<string>();
         public BlockingCollection<RawItem> queue;
         public Thread thread;
         public volatile int writtenCount;
@@ -361,32 +386,23 @@ public class HomeSkeletonRecorder : MonoBehaviour
     // 書き込みが追いつかないときにためておくフレーム数(約5秒分)。あふれたフレームは記録しない
     private const int RawQueueCapacity = 150;
 
-    private void OpenRawRecording(string rawDir, HomeRawIndex info)
+    private void OpenRawRecording(string rawDir, HomeRawIndex info, int take, double partSeconds)
     {
         if (device == null)
             return;
 
-        string mkvName = $"{KinectId}.mkv";
-        string finalPath = System.IO.Path.Combine(rawDir, mkvName);
-        // k4arecord.dll はパスを ANSI で受け取るので、日本語を含むパスには直接書けない。
-        // その場合は英数字だけのフォルダに書いておき、終了時に移動する。
-        string writePath = IsAscii(finalPath) ? finalPath : GetAsciiTempPath(mkvName);
+        RawSession session = null;
 
         try
         {
             System.IO.Directory.CreateDirectory(rawDir);
-            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(writePath));
-
-            if (System.IO.File.Exists(writePath))
-                System.IO.File.Delete(writePath);
-
             Matrix4x4 depthToRoom = kinectToRoom * Matrix4x4.Scale(new Vector3(0.001f, -0.001f, 0.001f));
 
             info.kinectId = KinectId;
             info.deviceIndex = deviceIndex;
             info.serialNumber = device.SerialNum;
-            info.mkvFile = mkvName;
-            info.calibrationFile = $"{KinectId}_calibration.json";
+            info.take = take;
+            info.calibrationFile = take > 0 ? HomeRecordingFiles.CalibrationFileName(KinectId, take) : $"{KinectId}_calibration.json";
             info.colorFormat = configuration.ColorFormat.ToString();
             info.colorResolution = configuration.ColorResolution.ToString();
             info.depthMode = configuration.DepthMode.ToString();
@@ -396,6 +412,7 @@ public class HomeSkeletonRecorder : MonoBehaviour
             info.streamStartOffsetSec = alignToStreamStart ? (float)streamStartOffsetSec : 0f;
             info.kinectPosition = transform.position;
             info.kinectRotation = transform.rotation;
+            info.frames = new List<HomeRawFrame>();
 
             for (int row = 0; row < 4; row++)
             {
@@ -412,18 +429,16 @@ public class HomeSkeletonRecorder : MonoBehaviour
 
             System.IO.File.WriteAllBytes(System.IO.Path.Combine(rawDir, info.calibrationFile), calibration);
 
-            RawSession session = new RawSession
+            session = new RawSession
             {
-                writer = new HomeMkvWriter(writePath, device, configuration,
-                    ("K4A_HOME_KINECT_ID", KinectId),
-                    ("K4A_HOME_EXPERIMENT", info.experimentName),
-                    ("K4A_HOME_SUBJECT", info.subjectName),
-                    ("K4A_HOME_STARTED_AT", info.recordingStartedAt)),
-                index = info,
+                template = info,
                 directory = rawDir,
-                finalPath = finalPath,
+                take = take,
+                partSeconds = take > 0 ? partSeconds : 0,
                 queue = new BlockingCollection<RawItem>(RawQueueCapacity)
             };
+
+            OpenPart(session);
 
             session.thread = new Thread(() => RawWriterLoop(session))
             {
@@ -435,11 +450,78 @@ public class HomeSkeletonRecorder : MonoBehaviour
             lock (rawLock)
                 rawSession = session;
 
-            Debug.Log($"[HomeSkeletonRecorder] Kinect{KinectId} (serial {info.serialNumber}): MKV の記録を開始しました: {writePath}");
+            string split = session.partSeconds > 0 ? $"、{session.partSeconds / 60:0.#} 分ごとに分けて保存" : "";
+            Debug.Log($"[HomeSkeletonRecorder] Kinect{KinectId} (serial {info.serialNumber}): MKV の記録を開始しました{split}: {session.writer.Path}");
         }
         catch (Exception e)
         {
-            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV の記録を開始できませんでした: {writePath}\n{e}");
+            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV の記録を開始できませんでした: {rawDir}\n{e}");
+            session?.writer?.Dispose();
+        }
+    }
+
+    // 次の区切りの MKV を開く(最初は記録の開始時、そのあとは書き込みのスレッドから)
+    private void OpenPart(RawSession session)
+    {
+        session.partNumber++;
+        session.partName = HomeRecordingFiles.PartName(KinectId, session.take, session.partNumber);
+        string mkvName = session.partName + HomeRecordingFiles.MkvExtension;
+        string finalPath = System.IO.Path.Combine(session.directory, mkvName);
+        // k4arecord.dll はパスを ANSI で受け取るので、日本語を含むパスには直接書けない。
+        // その場合は英数字だけのフォルダに書いておき、終了時に移動する。
+        string writePath = IsAscii(finalPath) ? finalPath : GetAsciiTempPath(mkvName);
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(writePath));
+
+        if (System.IO.File.Exists(writePath))
+            System.IO.File.Delete(writePath);
+
+        HomeRawIndex info = session.template;
+        session.writer = new HomeMkvWriter(writePath, device, configuration,
+            ("K4A_HOME_KINECT_ID", KinectId),
+            ("K4A_HOME_EXPERIMENT", info.experimentName),
+            ("K4A_HOME_SUBJECT", info.subjectName),
+            ("K4A_HOME_STARTED_AT", info.recordingStartedAt),
+            ("K4A_HOME_TAKE", session.take.ToString()),
+            ("K4A_HOME_PART", session.partNumber.ToString()));
+
+        // 回の共通の情報を写して、この区切りの時刻の一覧にする
+        session.index = JsonUtility.FromJson<HomeRawIndex>(JsonUtility.ToJson(info));
+        session.index.mkvFile = mkvName;
+        session.index.part = session.partNumber;
+        session.index.frames = new List<HomeRawFrame>();
+        session.partStartTime = float.NaN;
+
+        if (writePath != finalPath)
+            session.pendingMoves.Add(new KeyValuePair<string, string>(writePath, finalPath));
+    }
+
+    // 今の区切りの MKV を閉じて、時刻の一覧(raw_index.json)を書く(書き込みのスレッドから)
+    private void ClosePart(RawSession session)
+    {
+        HomeMkvWriter writer = session.writer;
+        session.writer = null;
+
+        if (writer == null)
+            return;
+
+        try
+        {
+            writer.Dispose();
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV を閉じられませんでした: {writer.Path}\n{e}");
+        }
+
+        try
+        {
+            string indexPath = System.IO.Path.Combine(session.directory, session.partName + HomeRecordingFiles.RawIndexSuffix);
+            HomeSyncPaths.WriteAllBytesAtomic(indexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(session.index)));
+            session.savedParts.Add($"{session.partName} ({session.index.frames.Count} frames)");
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: 時刻の一覧を保存できませんでした: {session.partName}\n{e}");
         }
     }
 
@@ -465,30 +547,29 @@ public class HomeSkeletonRecorder : MonoBehaviour
             // 書き込みスレッドがまだ MKV ファイルを開いたままの可能性がある。
             // ここで File.Move/File.Delete するとファイルを壊したり例外で以降の後処理を止めてしまうので、何もしない。
             Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV の書き込みが終わりません。" +
-                           $"このKinectの生データは {session.writer.Path} に残っています(手動で確認してください)。");
+                           $"このKinectの生データは {session.writer?.Path} に残っています(手動で確認してください)。");
             return;
         }
 
-        try
+        // 日本語を含むパスのため別の場所に書いた MKV を、本来の場所へ移す(別のドライブだと中身を丸ごとコピーするので時間がかかる)
+        foreach (KeyValuePair<string, string> move in session.pendingMoves)
         {
-            if (session.writer.Path != session.finalPath)
+            try
             {
-                if (System.IO.File.Exists(session.finalPath))
-                    System.IO.File.Delete(session.finalPath);
+                if (System.IO.File.Exists(move.Value))
+                    System.IO.File.Delete(move.Value);
 
-                System.IO.File.Move(session.writer.Path, session.finalPath);
+                System.IO.File.Move(move.Key, move.Value);
             }
-
-            string indexPath = System.IO.Path.Combine(session.directory, $"{KinectId}_raw_index.json");
-            System.IO.File.WriteAllText(indexPath, JsonUtility.ToJson(session.index));
-
-            string dropped = session.droppedCount > 0 ? $", 書き込みが追いつかず記録しなかったフレーム {session.droppedCount}" : "";
-            Debug.Log($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV を保存しました ({session.index.frames.Count} frames{dropped}): {session.finalPath}");
+            catch (Exception e)
+            {
+                Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV を移せませんでした(元の場所に残っています): {move.Key} → {move.Value}\n{e}");
+            }
         }
-        catch (Exception e)
-        {
-            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV の保存に失敗しました: {session.finalPath}\n{e}");
-        }
+
+        string dropped = session.droppedCount > 0 ? $", 書き込みが追いつかず記録しなかったフレーム {session.droppedCount}" : "";
+        Debug.Log($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV を保存しました ({session.writtenCount} frames{dropped}): " +
+                  $"{string.Join(", ", session.savedParts)} → {session.directory}");
     }
 
     // 骨格データ・生データ共通の recordingTimeSec。
@@ -546,6 +627,17 @@ public class HomeSkeletonRecorder : MonoBehaviour
             {
                 if (!session.error)
                 {
+                    // 区切りの時間を過ぎたら、次の MKV に切り替える(時刻は回の中で通しのまま)
+                    if (float.IsNaN(session.partStartTime))
+                        session.partStartTime = item.recordingTimeSec;
+                    else if (session.partSeconds > 0 && item.recordingTimeSec - session.partStartTime >= session.partSeconds)
+                    {
+                        ClosePart(session);
+                        OpenPart(session);
+                        session.partStartTime = item.recordingTimeSec;
+                        Debug.Log($"[HomeSkeletonRecorder] Kinect{KinectId}: 次の区切りに切り替えました: {session.partName}");
+                    }
+
                     session.writer.Write(item.capture);
                     session.index.frames.Add(new HomeRawFrame
                     {
@@ -554,7 +646,7 @@ public class HomeSkeletonRecorder : MonoBehaviour
                         depthTimestampUsec = item.depthTimestampUsec,
                         recordingTimeSec = item.recordingTimeSec
                     });
-                    session.writtenCount = session.index.frames.Count;
+                    session.writtenCount++;
                 }
             }
             catch (Exception e)
@@ -569,14 +661,7 @@ public class HomeSkeletonRecorder : MonoBehaviour
             }
         }
 
-        try
-        {
-            session.writer.Dispose();
-        }
-        catch (Exception e)
-        {
-            Debug.LogError($"[HomeSkeletonRecorder] Kinect{KinectId}: MKV を閉じられませんでした。\n{e}");
-        }
+        ClosePart(session);
     }
 
     private static bool IsAscii(string text)

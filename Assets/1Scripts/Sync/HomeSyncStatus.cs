@@ -16,6 +16,8 @@ public static class HomeSyncStatus
         public string report = "";
         // 骨格作成の進み具合
         public string skeletonReport = "";
+        // キネクトの準備・記録の状態(HomeKinectReadiness.Report の形)
+        public string recordingStatus = "";
         public DateTime lastSeen;
 
         public bool IsAlive => (DateTime.Now - lastSeen).TotalSeconds < 10;

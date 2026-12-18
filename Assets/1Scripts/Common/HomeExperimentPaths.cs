@@ -14,11 +14,14 @@ using UnityEngine.EventSystems;
 //       │   └ Meshes/                 … アセットを参照できない部屋オブジェクト/対象物体のメッシュ
 //       └ Skeleton/
 //           └ <実験対象者>/
-//               ├ A_skeleton.json     … キネクト1台ごとの骨格データ
+//               │   記録は「回」(Space で記録を始めるたびに 1, 2, …)と「区切り」(1回を10分ごとに分けたもの)に分けて保存する(HomeRecordingFiles)。
+//               │   回の番号が無いもの(A.mkv, A_skeleton.json, 直下の Filtered/ など)は前の形式。
+//               ├ A1_part01_skeleton.json … キネクト A の 1回目の 1つ目の区切りの骨格データ(分析ページで映像から作る)
 //               ├ Raw~/                  … シーン1 で Record Raw Mkv にチェックを入れて記録した生データ(Unityは「~」で終わるフォルダを読み込まない)
-//               │   ├ A.mkv              … キネクト1台ごとのカラー(MJPG)・深度・赤外線(Azure Kinect 公式の録画形式)
-//               │   ├ A_raw_index.json   … フレームごとの時刻(全キネクト共通の時計)・キネクトの位置姿勢・シリアル番号
-//               │   └ A_calibration.json … キネクトの校正情報(カメラの内部パラメータ・深度→カラーの外部パラメータ)
+//               │   ├ A1_part01.mkv              … キネクト A の 1回目の 1つ目の区切りのカラー(MJPG)・深度・赤外線(Azure Kinect 公式の録画形式)
+//               │   ├ A1_part01_raw_index.json   … その区切りのフレームごとの時刻(全キネクト共通の時計)・キネクトの位置姿勢・シリアル番号
+//               │   └ A1_calibration.json        … キネクトの校正情報(カメラの内部パラメータ・深度→カラーの外部パラメータ)
+//               └ Take1/                 … 1回目の統合・解析の結果(中身は下の Filtered/, Analysis/ と同じ)
 //               ├ Filtered/
 //               │   ├ filtered_AllJoints.json  … 全キネクトを統合した骨格(シーン3, 全関節の信頼度で選択。人物IDはまとめる前)
 //               │   ├ filtered_HeadJoints.json … 全キネクトを統合した骨格(シーン3, 頭部の関節の信頼度で選択。人物IDはまとめる前)
@@ -156,8 +159,18 @@ public static class HomeExperimentPaths
     public static string GetSkeletonPath(string rootDirectory, string experimentName, string subjectName, string kinectId) =>
         Path.Combine(GetSubjectDirectory(rootDirectory, experimentName, subjectName), kinectId + SkeletonFileSuffix);
 
+    // 統合・解析で扱っている記録の回(HomeRecordingFiles)。分析のシーンが開くときに設定する。
+    // 回ごとの結果(Filtered/, Analysis/)は <実験対象者>/Take<回>/ に置く。0 は前の形式で、<実験対象者>/ の直下
+    public static int CurrentTake;
+
+    // 今の回の統合・解析の結果を置くフォルダ
+    public static string GetTakeDirectory(string rootDirectory, string experimentName, string subjectName) =>
+        CurrentTake <= 0
+            ? GetSubjectDirectory(rootDirectory, experimentName, subjectName)
+            : Path.Combine(GetSubjectDirectory(rootDirectory, experimentName, subjectName), HomeRecordingFiles.TakeFolderName(CurrentTake));
+
     public static string GetFilteredDirectory(string rootDirectory, string experimentName, string subjectName) =>
-        Path.Combine(GetSubjectDirectory(rootDirectory, experimentName, subjectName), FilteredFolderName);
+        Path.Combine(GetTakeDirectory(rootDirectory, experimentName, subjectName), FilteredFolderName);
 
     public static string GetFilteredSkeletonPath(string rootDirectory, string experimentName, string subjectName, string modeName) =>
         Path.Combine(GetFilteredDirectory(rootDirectory, experimentName, subjectName), $"filtered_{modeName}.json");
@@ -190,7 +203,7 @@ public static class HomeExperimentPaths
         Path.Combine(GetSubjectDirectory(rootDirectory, experimentName, subjectName), RawFolderName);
 
     public static string GetAnalysisDirectory(string rootDirectory, string experimentName, string subjectName) =>
-        Path.Combine(GetSubjectDirectory(rootDirectory, experimentName, subjectName), AnalysisFolderName);
+        Path.Combine(GetTakeDirectory(rootDirectory, experimentName, subjectName), AnalysisFolderName);
 
     public static string GetGroupsDirectory(string rootDirectory, string experimentName, string subjectName) =>
         Path.Combine(GetAnalysisDirectory(rootDirectory, experimentName, subjectName), GroupsFolderName);
@@ -328,6 +341,35 @@ public static class HomeExperimentPaths
         }
 
         error = null;
+        return true;
+    }
+
+    // 新しく付ける実験の名前・実験対象者の名前として使えるか。フォルダ名として使えて、半角の英数字と記号だけ。
+    // 日本語などが入ると、記録中の映像(MKV)を保存先に直接書けず(k4arecord の制限)、いったん別のドライブに書いて
+    // 終了時に丸ごとコピーすることになり、長い記録では止まるまで何分もかかるため。
+    public static bool IsValidNewName(string name, out string error)
+    {
+        if (!IsValidFolderName(name, out error))
+            return false;
+
+        if (!IsAsciiPath(name.Trim()))
+        {
+            error = "半角の英数字で入力してください(日本語などは使えません)。例: 1218sansoken, subject01";
+            return false;
+        }
+
+        return true;
+    }
+
+    // 半角の英数字・記号・空白だけか
+    public static bool IsAsciiPath(string text)
+    {
+        foreach (char c in text ?? "")
+        {
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        }
+
         return true;
     }
 

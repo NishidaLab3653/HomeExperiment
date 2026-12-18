@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 // シーンマネージャー(Assets/0Scenes/HomeSceneManager.unity)の画面。
@@ -728,7 +729,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         if (copyFromIndex > 0)
             copyAll = GUILayout.Toggle(copyAll, " 部屋・キネクトの位置・点群も引き継ぐ(キネクトを動かしていないとき)", toggleStyle);
 
-        bool valid = HomeExperimentPaths.IsValidFolderName(newExperimentName, out string error);
+        bool valid = HomeExperimentPaths.IsValidNewName(newExperimentName, out string error);
         bool exists = experiments.Exists(e => e.name == newExperimentName);
 
         if (!string.IsNullOrEmpty(newExperimentName) && !valid)
@@ -1248,10 +1249,21 @@ public class HomeSceneManagerUI : MonoBehaviour
             }
         }
 
-        bool subjectValid = HomeExperimentPaths.IsValidFolderName(subjectInput, out string subjectError);
+        bool subjectValid = HomeExperimentPaths.IsValidNewName(subjectInput, out string subjectError);
 
         if (!string.IsNullOrEmpty(subjectInput) && !subjectValid)
             GUILayout.Label(Colored(subjectError, Bad), smallStyle);
+
+        // 日本語の名前で作った前の実験・データの場所に日本語が入っているときも、記録はしない(終了時に映像を丸ごとコピーすることになるため)
+        string rawPath = HomeExperimentPaths.GetSubjectDirectory(settings.dataRootDirectory, session.experimentName, "x");
+        bool pathAscii = HomeExperimentPaths.IsAsciiPath(rawPath);
+
+        if (!HomeExperimentPaths.IsAsciiPath(session.experimentName))
+            GUILayout.Label(Colored($"実験の名前「{session.experimentName}」に日本語などが入っているため記録できません。「実験」で半角英数字の名前の実験を作ってください。", Bad), smallStyle);
+        else if (!pathAscii)
+            GUILayout.Label(Colored($"データの場所に日本語などが入っているため記録できません: {HomeExperimentPaths.ResolveRootDirectory(settings.dataRootDirectory)}", Bad), smallStyle);
+
+        subjectValid &= pathAscii;
 
         // 記録の前の確認
         List<HomeKinectAssignment> assigned = AssignedKinects();
@@ -1276,6 +1288,8 @@ public class HomeSceneManagerUI : MonoBehaviour
                         (offline.Count > 0 ? Colored($"({string.Join(", ", offline)} が未接続)", Warn) : ""), textStyle);
         GUILayout.EndVertical();
 
+        DrawKinectReadiness();
+
         HomeKinectAssignment master = assigned.Find(a => a.syncMode == HomeKinectDeviceIndex.SyncMode.Master);
         bool here = settings.HasKinectsHere && assigned.Exists(a => a.IsAssignedTo(settings.DisplayName));
         bool multi = recorderPcs.Count > 0;
@@ -1287,12 +1301,12 @@ public class HomeSceneManagerUI : MonoBehaviour
         {
             // 同じ実験対象者のデータがあるときは、確かめてから記録に移る
             GUILayout.BeginVertical(panelStyle);
-            GUILayout.Label(Colored($"「{subjectInput}」のデータはすでにあります。上書きして記録しますか?", Warn), headStyle);
-            Hint("前のデータは old_日時 として残ります");
+            GUILayout.Label(Colored($"「{subjectInput}」のデータはすでにあります。続けて記録しますか?", Warn), headStyle);
+            Hint("前の回のファイルはそのまま残し、次の回の番号(A2, A3 …)で保存します");
 
             using (new GUILayout.HorizontalScope())
             {
-                if (Button("上書きして記録する", Warn, bigButtonStyle))
+                if (Button("続けて記録する", Warn, bigButtonStyle))
                 {
                     confirmOverwrite = false;
                     StartRecordingEverywhere(multi, here);
@@ -1316,12 +1330,54 @@ public class HomeSceneManagerUI : MonoBehaviour
             Hint("名前を入れてください");
 
         if (multi && master != null)
-            Hint($"開始・終了: {master.pcName} で Space");
+            Hint($"開始・終了: {master.pcName} で Space(止めてまた Space で次の回 A2, A3 … として保存。映像は10分ごとに区切って保存)");
         else
-            Hint("開始・終了: Space");
+            Hint("開始・終了: Space(止めてまた Space で次の回 A2, A3 … として保存。映像は10分ごとに区切って保存)");
 
         if (!here && SmallButton("録画PCを待機に戻す", GUILayout.Width(220)))
             HomeSession.RequestScene(HomeSceneFlow.RemoteMenu, settings.DisplayName);
+    }
+
+    // 全PCのキネクトの準備(録画PCから届く状態。記録・試し撮りのシーンでも同じものを右上に出す)
+    private void DrawKinectReadiness()
+    {
+        List<HomeKinectReadiness.Row> rows = HomeKinectReadiness.Collect(out bool allReady);
+
+        if (rows.Count == 0)
+            return;
+
+        GUILayout.Space(8);
+        GUILayout.BeginVertical(panelStyle);
+        if (HomeKinectReadiness.RecordingTrouble)
+            GUILayout.Label(Colored("⚠ 記録中に止まったキネクト・PC があります", Bad), headStyle);
+        else
+            GUILayout.Label(allReady ? Colored("全キネクト 準備完了 ✓", Good) : "キネクトの準備", textStyle);
+
+        foreach (HomeKinectReadiness.Row row in rows)
+        {
+            Color color = row.ok ? Good : row.text.StartsWith("✕") ? Bad : Warn;
+
+            using (new GUILayout.HorizontalScope())
+            {
+                GUILayout.Label($"<b>Kinect {row.kinectId}</b>", textStyle, GUILayout.Width(110));
+                GUILayout.Label(row.pcName, textStyle, GUILayout.Width(200));
+                GUILayout.Label(Colored(row.text, color), textStyle);
+            }
+        }
+
+        Hint("録画PCの状態は2秒ごとに届きます。記録中にキネクトの映像が3秒止まる・Unity が8秒応答しない・PC が10秒応答しないと ✕ になり、下に時刻が残ります");
+
+        List<string> incidents = HomeKinectReadiness.RecentIncidents(8);
+
+        if (incidents.Count > 0)
+        {
+            GUILayout.Label("記録中の問題の記録", textStyle);
+
+            foreach (string line in incidents)
+                GUILayout.Label(Colored(line, line.Contains("⚠") ? Bad : Muted), smallStyle);
+        }
+
+        GUILayout.EndVertical();
     }
 
     private void StartRecordingEverywhere(bool multi, bool here)
@@ -1360,6 +1416,8 @@ public class HomeSceneManagerUI : MonoBehaviour
         Hint("Space で開始・終了(全PC)。映像は保存されません");
         GUILayout.EndVertical();
 
+        DrawKinectReadiness();
+
         // 前回の結果
         bool anyResult = false;
 
@@ -1397,6 +1455,11 @@ public class HomeSceneManagerUI : MonoBehaviour
     private List<string> analysisSubjects = new List<string>();
     private string analysisSubjectsExperiment;
     private float nextAnalysisRefresh;
+    // 分析する実験対象者の、このPCにある映像・骨格の区切り(3秒ごとに調べ直す)
+    private List<HomeRecordingFiles.Part> analysisRawParts = new List<HomeRecordingFiles.Part>();
+    private List<HomeRecordingFiles.Part> analysisSkeletonParts = new List<HomeRecordingFiles.Part>();
+    private string analysisPartsKey = "";
+    private float nextPartsRefresh;
     private bool overwriteSkeletons;
 
     private void DrawAnalysis()
@@ -1456,6 +1519,54 @@ public class HomeSceneManagerUI : MonoBehaviour
             return;
         }
 
+        // このPCにある映像・骨格の区切り
+        string partsKey = $"{root}|{experiment}|{subject}";
+
+        if (partsKey != analysisPartsKey || Time.unscaledTime >= nextPartsRefresh)
+        {
+            nextPartsRefresh = Time.unscaledTime + 3f;
+            string subjectDir = HomeExperimentPaths.GetSubjectDirectory(root, experiment, subject);
+            analysisRawParts = HomeRecordingFiles.FindRecorded(HomeExperimentPaths.GetRawDirectory(root, experiment, subject));
+            analysisSkeletonParts = HomeRecordingFiles.Find(subjectDir, HomeExperimentPaths.SkeletonFileSuffix);
+            analysisPartsKey = partsKey;
+        }
+
+        // 記録の回(Space で記録を始めるたびに 1, 2, …)。統合・再生は回ごとに行う
+        List<int> takes = HomeRecordingFiles.Takes(analysisRawParts);
+
+        foreach (int t in HomeRecordingFiles.Takes(analysisSkeletonParts))
+        {
+            if (!takes.Contains(t))
+                takes.Add(t);
+        }
+
+        takes.Sort();
+        int take = session.analysisTake;
+
+        if (takes.Count > 0 && !takes.Contains(take) && settings.CanEditSession)
+        {
+            take = takes[takes.Count - 1];
+            session = HomeSession.SetAnalysisTake(take, settings.DisplayName);
+        }
+
+        GUILayout.Space(6);
+        GUILayout.Label("記録の回", textStyle);
+
+        if (takes.Count == 0)
+            Hint("このPCには映像も骨格もまだありません(各PCで骨格を作って、このPCにコピーすると選べます)");
+        else
+        {
+            int pickedTake = Choice(takes.IndexOf(take), takes.ConvertAll(HomeRecordingFiles.TakeLabel).ToArray(), 6);
+
+            if (pickedTake >= 0 && takes[pickedTake] != take && settings.CanEditSession)
+            {
+                take = takes[pickedTake];
+                session = HomeSession.SetAnalysisTake(take, settings.DisplayName);
+            }
+
+            Hint("回ごとに 0 秒から始まる別の記録です。統合・再生・その他の分析は、ここで選んだ回で行います");
+        }
+
         // キネクトごとの骨格(このPCにあるか。他のPCの分は手で集める)
         GUILayout.Space(8);
         GUILayout.BeginVertical(panelStyle);
@@ -1468,14 +1579,14 @@ public class HomeSceneManagerUI : MonoBehaviour
                 continue;
 
             shown.Add(a.kinectId);
-            anySkeleton |= DrawSkeletonRow(root, experiment, subject, a.kinectId, a.pcName);
+            anySkeleton |= DrawSkeletonRow(a.kinectId, a.pcName, take);
         }
 
-        // 割り当てに無いキネクトの骨格(前の割り当てで記録したものなど)
-        foreach (string id in ListSkeletonKinects(root, experiment, subject))
+        // 割り当てに無いキネクトの骨格・映像(前の割り当てで記録したものなど)
+        foreach (HomeRecordingFiles.Part part in analysisSkeletonParts.Concat(analysisRawParts))
         {
-            if (shown.Add(id))
-                anySkeleton |= DrawSkeletonRow(root, experiment, subject, id, "");
+            if (part.take == take && shown.Add(part.kinectId))
+                anySkeleton |= DrawSkeletonRow(part.kinectId, "", take);
         }
 
         GUILayout.EndVertical();
@@ -1513,30 +1624,38 @@ public class HomeSceneManagerUI : MonoBehaviour
                 ? "すでにある骨格も作り直して上書きします(前の骨格は残りません)"
                 : "各PCが自分の映像(Raw~)から骨格を作ります。すでに骨格があるキネクトは飛ばします");
 
-        Hint("できた骨格は各PCに残ります。統合・再生の前に、各PCの <実験>/Skeleton/<実験対象者>/<ID>_skeleton.json を\n" +
+        Hint("骨格は記録の回・10分の区切りごとに作ります(全部の回の、まだ骨格の無い区切り)。できた骨格は各PCに残ります。\n" +
+             "統合・再生の前に、各PCの <実験>/Skeleton/<実験対象者>/ にある *_skeleton.json(A1_part01_skeleton.json など)を\n" +
              $"このPCの {HomeExperimentPaths.GetSubjectDirectory(root, experiment, subject)} に USB などでコピーしてください");
 
         GUILayout.Space(10);
 
-        if (BigButton("② 骨格を統合する(信頼度)", anySkeleton && !inProgress))
+        if (BigButton($"② 骨格を統合する(信頼度・{HomeRecordingFiles.TakeLabel(take)})", anySkeleton && !inProgress))
             HomeSceneFlow.Load(HomeSceneFlow.SkeletonFilter);
 
         GUILayout.Space(6);
 
-        if (BigButton("③ 骨格を再生する", anySkeleton))
+        if (BigButton($"③ 骨格を再生する({HomeRecordingFiles.TakeLabel(take)})", anySkeleton))
             HomeSceneFlow.Load(HomeSceneFlow.SkeletonViewer);
 
         DrawOtherAnalysis();
     }
 
-    // キネクト1台の骨格の行。このPCに骨格があれば true
-    private bool DrawSkeletonRow(string root, string experiment, string subject, string kinectId, string pcName)
+    // キネクト1台の、選んだ回の骨格の行。このPCに骨格があれば true
+    private bool DrawSkeletonRow(string kinectId, string pcName, int take)
     {
-        string path = HomeExperimentPaths.GetSkeletonPath(root, experiment, subject, kinectId);
-        bool exists = System.IO.File.Exists(path);
-        string state = exists
-            ? Colored($"✓ {System.IO.File.GetLastWriteTime(path):MM/dd HH:mm}", Good)
-            : Colored("—", Muted);
+        int skeletons = analysisSkeletonParts.Count(p => p.kinectId == kinectId && p.take == take);
+        int videos = analysisRawParts.Count(p => p.kinectId == kinectId && p.take == take);
+        string state;
+
+        if (skeletons > 0 && videos > skeletons)
+            state = Colored($"… 骨格 {skeletons}/{videos} 区切り", Warn);
+        else if (skeletons > 0)
+            state = Colored($"✓ 骨格 {skeletons} 区切り", Good);
+        else if (videos > 0)
+            state = Colored($"映像 {videos} 区切り(骨格はまだ)", Muted);
+        else
+            state = Colored("—(このPCにありません)", Muted);
 
         using (new GUILayout.HorizontalScope())
         {
@@ -1545,7 +1664,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             GUILayout.Label(state, textStyle);
         }
 
-        return exists;
+        return skeletons > 0;
     }
 
     private void DrawOtherAnalysis()
@@ -1573,24 +1692,6 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         subjects.Sort(StringComparer.Ordinal);
         return subjects;
-    }
-
-    private static List<string> ListSkeletonKinects(string root, string experiment, string subject)
-    {
-        List<string> ids = new List<string>();
-        string dir = HomeExperimentPaths.GetSubjectDirectory(root, experiment, subject);
-
-        if (!System.IO.Directory.Exists(dir))
-            return ids;
-
-        foreach (string file in System.IO.Directory.GetFiles(dir, "*" + HomeExperimentPaths.SkeletonFileSuffix))
-        {
-            string name = System.IO.Path.GetFileName(file);
-            ids.Add(name.Substring(0, name.Length - HomeExperimentPaths.SkeletonFileSuffix.Length));
-        }
-
-        ids.Sort(StringComparer.Ordinal);
-        return ids;
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
