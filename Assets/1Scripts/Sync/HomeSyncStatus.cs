@@ -4,6 +4,16 @@ using System.Collections.Generic;
 // 同期の状態を、エディタ側(HomeSyncService)から再生中の画面(シーンマネージャー)へ渡すための入れ物。
 // 同期そのものはエディタで動いている(プレイ中も止まらない)ので、画面はここを読むだけにする。
 // 画面からの「今すぐ同期」の依頼もここを通す。
+public enum HomeWorkMode
+{
+    // まだ選んでいない(同期は止めたまま)
+    None,
+    // 計測: 同期を動かして、実験の準備・記録をする
+    Measure,
+    // 分析: 同期せず、このPCで選んだ実験対象者の骨格を作る・分析する
+    Analysis
+}
+
 public static class HomeSyncStatus
 {
     public class ClientInfo
@@ -22,6 +32,24 @@ public static class HomeSyncStatus
 
         public bool IsAlive => (DateTime.Now - lastSeen).TotalSeconds < 10;
     }
+
+    // このPCで今していること。計測のときだけ同期を動かす(分析では同期しない)。
+    // Unity を起動し直すと「まだ選んでいない」に戻る(シーンマネージャーで選び直す)。プレイ開始・再コンパイルでは保たれる
+    public static HomeWorkMode Mode
+    {
+#if UNITY_EDITOR
+        get => (HomeWorkMode)UnityEditor.SessionState.GetInt(ModeKey, (int)HomeWorkMode.None);
+        set => UnityEditor.SessionState.SetInt(ModeKey, (int)value);
+#else
+        get => mode;
+        set => mode = value;
+#endif
+    }
+
+    private const string ModeKey = "HomeExperiment.WorkMode";
+#if !UNITY_EDITOR
+    private static HomeWorkMode mode;
+#endif
 
     // 同期が動いているか(制御PC・録画PCのとき)
     public static bool Running;

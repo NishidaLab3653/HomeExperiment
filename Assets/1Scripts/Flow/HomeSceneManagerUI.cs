@@ -6,6 +6,9 @@ using UnityEngine;
 // シーンマネージャー(Assets/0Scenes/HomeSceneManager.unity)の画面。
 //
 // 最初に、このPCを「制御PC」か「録画PC」にして名前を決める。
+// 次に、Unity を起動するたびに「計測」か「分析」を選ぶ。同期は「計測」を選んだときだけ始める。
+//   分析 … 同期せず、このPCで実験・実験対象者を選んで、このPCの映像から骨格を作る(PCごとに行う)。統合・再生・その他の分析もここから
+// 計測のとき:
 //   制御PC … 上のタブを左から順に進める。全PCの設定はここで行う
 //     1. 実験        … 新しく作る / 既存の実験を選ぶ
 //     2. 部屋        … 部屋と物体を置く(点群があれば、それに合わせる)
@@ -21,6 +24,7 @@ public class HomeSceneManagerUI : MonoBehaviour
     private enum Page
     {
         Role,
+        Mode,
         Experiment,
         Kinects,
         Calibration,
@@ -115,16 +119,54 @@ public class HomeSceneManagerUI : MonoBehaviour
         LoadRoleInputs(settings);
         RefreshExperiments();
 
-        page = settings.role == HomeSyncRole.Control ? FirstUnfinishedStep()
-             : settings.role == HomeSyncRole.Recorder ? Page.Standby
-             : Page.Role;
+        if (settings.role == HomeSyncRole.Off)
+        {
+            page = Page.Role;
+            return;
+        }
 
-        if (settings.role == HomeSyncRole.Recorder)
-            HomeRemoteSceneFollower.Ensure();
+        // 計測・分析を選んであれば(分析のシーンから戻ってきたときなど)、その画面へ
+        EnterMode(HomeSyncStatus.Mode, true);
+    }
 
-        // キネクトを使うPCでは、開いたときにつないでいるキネクトを調べる(録画PCはその結果が制御PCに届く)
-        if (settings.UsesNetwork && settings.HasKinectsHere)
-            StartCoroutine(DetectAfterFirstFrame());
+    // 計測・分析を選んで、その最初の画面へ移る。同期は HomeSyncService が Mode を見て始める・止める
+    private void EnterMode(HomeWorkMode mode, bool onStart = false)
+    {
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+        HomeSyncStatus.Mode = mode;
+
+        switch (mode)
+        {
+            case HomeWorkMode.Measure:
+                if (settings.role == HomeSyncRole.Recorder)
+                {
+                    HomeRemoteSceneFollower.Ensure();
+                    Go(Page.Standby);
+                }
+                else
+                {
+                    Go(FirstUnfinishedStep());
+                }
+
+                // キネクトを使うPCでは、つないでいるキネクトを調べる(録画PCはその結果が制御PCに届く)
+                if (settings.UsesNetwork && settings.HasKinectsHere)
+                {
+                    if (onStart)
+                        StartCoroutine(DetectAfterFirstFrame());
+                    else
+                        DetectKinects(false);
+                }
+
+                break;
+
+            case HomeWorkMode.Analysis:
+                Go(Page.Analysis);
+                break;
+
+            default:
+                Go(Page.Mode);
+                break;
+        }
     }
 
     private void LoadRoleInputs(HomeSyncSettings settings)
@@ -365,6 +407,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         switch (page)
         {
             case Page.Role: DrawRole(); break;
+            case Page.Mode: DrawMode(); break;
             case Page.Experiment: DrawExperiment(); break;
             case Page.Kinects: DrawKinects(); break;
             case Page.Calibration: DrawCalibration(); break;
@@ -375,7 +418,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             case Page.Test: DrawTest(); break;
         }
 
-        if (page != Page.Role && page != Page.Standby)
+        if (page != Page.Role && page != Page.Mode && page != Page.Standby)
             DrawFooter();
 
         GUILayout.EndScrollView();
@@ -388,15 +431,25 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         using (new GUILayout.HorizontalScope())
         {
+            HomeWorkMode mode = HomeSyncStatus.Mode;
             string role = settings.role == HomeSyncRole.Control ? "制御PC" : settings.role == HomeSyncRole.Recorder ? "録画PC" : "はじめに";
-            GUILayout.Label($"{role}  <size=18>{Colored(settings.role == HomeSyncRole.Off ? "" : settings.DisplayName, Muted)}</size>", titleStyle);
+            string modeName = page == Page.Role || page == Page.Mode ? ""
+                : mode == HomeWorkMode.Measure ? " · 計測" : mode == HomeWorkMode.Analysis ? " · 分析" : "";
+            GUILayout.Label($"{role}{modeName}  <size=18>{Colored(settings.role == HomeSyncRole.Off ? "" : settings.DisplayName, Muted)}</size>", titleStyle);
             GUILayout.FlexibleSpace();
 
-            if (settings.role == HomeSyncRole.Control)
+            if (settings.role == HomeSyncRole.Control && mode == HomeWorkMode.Measure && page != Page.Mode)
             {
                 int alive = HomeSyncStatus.Clients.FindAll(c => c.IsAlive).Count;
                 GUILayout.Label(Colored($"● 録画PC {alive}台", alive > 0 ? Good : Warn), textStyle, GUILayout.ExpandWidth(false));
             }
+            else if (mode == HomeWorkMode.Analysis && page != Page.Mode)
+            {
+                GUILayout.Label(Colored("同期していません", Muted), textStyle, GUILayout.ExpandWidth(false));
+            }
+
+            if (page != Page.Role && page != Page.Mode && SmallButton("計測 / 分析", GUILayout.Width(140)))
+                Go(Page.Mode);
 
             if (page != Page.Role && SmallButton("設定", GUILayout.Width(80)))
             {
@@ -405,7 +458,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             }
         }
 
-        if (settings.role == HomeSyncRole.Control && page != Page.Role)
+        if (settings.role == HomeSyncRole.Control && HomeSyncStatus.Mode == HomeWorkMode.Measure && page != Page.Role && page != Page.Mode && page != Page.Analysis)
             DrawSteps();
 
         if (!string.IsNullOrEmpty(message) && Time.unscaledTime < messageUntil)
@@ -471,9 +524,6 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         using (new GUILayout.HorizontalScope())
         {
-            if (SmallButton("分析", GUILayout.Width(100)))
-                Go(Page.Analysis);
-
             if (SmallButton(showLog ? "ログを隠す" : "ログ", GUILayout.Width(120)))
                 showLog = !showLog;
 
@@ -587,19 +637,40 @@ public class HomeSceneManagerUI : MonoBehaviour
             HomeSyncSettings.Save(edited);
             RefreshExperiments();
 
-            if (roleInput == HomeSyncRole.Recorder)
-            {
-                HomeRemoteSceneFollower.Ensure();
-                Go(Page.Standby);
-            }
-            else
-            {
-                Go(Page.Experiment);
-            }
-
-            if (edited.HasKinectsHere)
-                DetectKinects(false);
+            // 計測・分析をまだ選んでいなければ選ぶ画面へ。選んであればその画面へ戻る
+            EnterMode(HomeSyncStatus.Mode);
         }
+    }
+
+    // ------------------------------------------------------------
+    // 計測 / 分析
+    // ------------------------------------------------------------
+
+    private void DrawMode()
+    {
+        HomeSyncSettings settings = HomeSyncSettings.Current;
+        HomeWorkMode mode = HomeSyncStatus.Mode;
+        GUILayout.Label("何をしますか?", headStyle);
+
+        string measureText = settings.role == HomeSyncRole.Recorder
+            ? "制御PCと同期して、指示を待って記録する"
+            : "録画PCと同期して、実験の準備・記録をする";
+
+        using (new GUILayout.HorizontalScope())
+        {
+            if (Button($"<b>計測</b>\n<size=15>{measureText}</size>",
+                    mode == HomeWorkMode.Measure ? Accent : Panel, tileStyle, GUILayout.Height(120)))
+                EnterMode(HomeWorkMode.Measure);
+
+            if (Button("<b>分析</b>\n<size=15>同期せず、このPCで実験対象者を選んで骨格を作る・分析する</size>",
+                    mode == HomeWorkMode.Analysis ? Accent : Panel, tileStyle, GUILayout.Height(120)))
+                EnterMode(HomeWorkMode.Analysis);
+        }
+
+        GUILayout.Space(8);
+        Hint(mode == HomeWorkMode.Measure ? "今は計測中です(同期しています)。分析を選ぶと同期を止めます"
+           : mode == HomeWorkMode.Analysis ? "今は分析中です(同期していません)。計測を選ぶと同期を始めます"
+           : "同期は「計測」を選んだときに始めます");
     }
 
     // ------------------------------------------------------------
@@ -1479,11 +1550,31 @@ public class HomeSceneManagerUI : MonoBehaviour
         string root = HomeExperimentPaths.ResolveRootDirectory(settings.dataRootDirectory);
         string experiment = session.experimentName;
 
-        GUILayout.Label("分析", headStyle);
+        GUILayout.Label("分析(このPC)", headStyle);
+
+        // 実験(このPCのデータの場所にあるものから選ぶ。分析では同期しないので、PCごとに選ぶ)
+        GUILayout.Label("実験", textStyle);
+        string[] experimentNames = experiments.ConvertAll(e => e.name).ToArray();
+
+        if (experimentNames.Length == 0)
+        {
+            Hint($"このPCのデータの場所に実験がありません: {root}");
+            DrawOtherAnalysis();
+            return;
+        }
+
+        int selectedExperiment = Array.IndexOf(experimentNames, experiment);
+        int pickedExperiment = Choice(selectedExperiment, experimentNames, 3);
+
+        if (pickedExperiment >= 0 && pickedExperiment != selectedExperiment)
+        {
+            session = HomeSession.Publish(experimentNames[pickedExperiment], "", settings.DisplayName);
+            experiment = session.experimentName;
+        }
 
         if (!HasExperiment)
         {
-            Hint("先に「実験」で実験を選んでください");
+            Hint("実験を選んでください");
             DrawOtherAnalysis();
             return;
         }
@@ -1501,7 +1592,7 @@ public class HomeSceneManagerUI : MonoBehaviour
             nextAnalysisRefresh = Time.unscaledTime + 3f;
         }
 
-        GUILayout.Label($"実験 <b>{experiment}</b>", textStyle);
+        GUILayout.Space(6);
 
         if (analysisSubjects.Count == 0)
         {
@@ -1514,7 +1605,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         int selected = analysisSubjects.IndexOf(session.subjectName);
         int picked = Choice(selected, analysisSubjects.ToArray(), 4);
 
-        if (picked != selected && picked >= 0 && settings.CanEditSession)
+        if (picked != selected && picked >= 0)
         {
             HomeSession.Publish(experiment, analysisSubjects[picked], settings.DisplayName);
             session = HomeSession.Current;
@@ -1553,7 +1644,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         takes.Sort();
         int take = session.analysisTake;
 
-        if (takes.Count > 0 && !takes.Contains(take) && settings.CanEditSession)
+        if (takes.Count > 0 && !takes.Contains(take))
         {
             take = takes[takes.Count - 1];
             session = HomeSession.SetAnalysisTake(take, settings.DisplayName);
@@ -1568,7 +1659,7 @@ public class HomeSceneManagerUI : MonoBehaviour
         {
             int pickedTake = Choice(takes.IndexOf(take), takes.ConvertAll(HomeRecordingFiles.TakeLabel).ToArray(), 6);
 
-            if (pickedTake >= 0 && takes[pickedTake] != take && settings.CanEditSession)
+            if (pickedTake >= 0 && takes[pickedTake] != take)
             {
                 take = takes[pickedTake];
                 session = HomeSession.SetAnalysisTake(take, settings.DisplayName);
@@ -1601,40 +1692,36 @@ public class HomeSceneManagerUI : MonoBehaviour
 
         GUILayout.EndVertical();
 
-        // 各PCの進み具合
-        bool inProgress = false;
+        // このPCの骨格作成の進み具合
+        bool inProgress = HomeSkeletonJob.IsInProgress(HomeSkeletonJob.Report);
 
         if (!string.IsNullOrEmpty(HomeSkeletonJob.Report))
-        {
-            Hint($"{settings.DisplayName}: {HomeSkeletonJob.Report}");
-            inProgress |= HomeSkeletonJob.IsInProgress(HomeSkeletonJob.Report);
-        }
-
-        foreach (HomeSyncStatus.ClientInfo client in HomeSyncStatus.Clients)
-        {
-            if (string.IsNullOrEmpty(client.skeletonReport))
-                continue;
-
-            Hint($"{client.name}: {client.skeletonReport}" + (client.IsAlive ? "" : "(通信が切れています)"));
-            inProgress |= client.IsAlive && HomeSkeletonJob.IsInProgress(client.skeletonReport);
-        }
+            Hint(HomeSkeletonJob.Report);
 
         GUILayout.Space(10);
         overwriteSkeletons = GUILayout.Toggle(overwriteSkeletons, " すでにある骨格も作り直す(上書き)", toggleStyle);
 
-        if (BigButton(inProgress ? "① 骨格を作っています…" : "① 全PCで骨格を作る", !inProgress && settings.CanEditSession))
+        bool hasVideos = analysisRawParts.Count > 0;
+
+        if (BigButton(inProgress ? "① 骨格を作っています…" : "① このPCで骨格を作る", !inProgress && hasVideos))
         {
-            HomeSession.RequestSkeleton(experiment, subject, overwriteSkeletons, settings.DisplayName);
-            Notify(overwriteSkeletons ? "全PCに骨格の作り直しを指示しました" : "全PCに骨格の作成を指示しました");
+            string error = HomeSkeletonJob.StartHere(experiment, subject, overwriteSkeletons);
+
+            if (error == null)
+                Notify($"骨格を作り始めました: {experiment} / {subject}");
+            else
+                Notify(error, true);
         }
 
-        Hint(inProgress
-            ? "各PCが自分の映像から作ります"
-            : overwriteSkeletons
-                ? "すでにある骨格も作り直して上書きします(前の骨格は残りません)"
-                : "各PCが自分の映像(Raw~)から骨格を作ります。すでに骨格があるキネクトは飛ばします");
+        Hint(!hasVideos
+            ? "このPCにはこの実験対象者の映像(Raw~)がありません"
+            : inProgress
+                ? "このPCの映像から作っています"
+                : overwriteSkeletons
+                    ? "すでにある骨格も作り直して上書きします(前の骨格は残りません)"
+                    : "このPCの映像(Raw~)から骨格を作ります。すでに骨格がある区切りは飛ばします");
 
-        Hint("骨格は記録の回・10分の区切りごとに作ります(全部の回の、まだ骨格の無い区切り)。できた骨格は各PCに残ります。\n" +
+        Hint("骨格は記録の回・10分の区切りごとに作ります(全部の回の、まだ骨格の無い区切り)。他のPCの分は、そのPCで分析を選んで作ります。\n" +
              "統合・再生の前に、各PCの <実験>/Skeleton/<実験対象者>/ にある *_skeleton.json(A1_part01_skeleton.json など)を\n" +
              $"このPCの {HomeExperimentPaths.GetSubjectDirectory(root, experiment, subject)} に USB などでコピーしてください");
 

@@ -5,6 +5,8 @@ using UnityEngine;
 
 // 同期をエディタで動かし続ける部分。このPCの役割(HomeSyncSettings.role)に応じて、
 // 制御PCなら HomeSyncServer、録画PCなら HomeSyncClient を起動する(「このPCだけ」「使わない」ではネットワークを使わない)。
+// 同期を動かすのは、シーンマネージャーで「計測」を選んだときだけ(HomeSyncStatus.Mode)。Unity を起動しただけでは同期しない。
+// 「分析」を選ぶと同期を止め、このPCで選んだ実験対象者の骨格を作る(HomeSkeletonJob.StartHere)。
 // プレイ開始やスクリプトの再コンパイルで止まっても、自動で起動し直す。
 // 設定はシーンマネージャー(Assets/0Scenes/HomeSceneManager.unity)の画面で変える。状態は HomeSyncStatus を通して画面に渡す。
 [InitializeOnLoad]
@@ -46,7 +48,7 @@ public static class HomeSyncService
     }
 
     private static string NetworkConfig(HomeSyncSettings s) =>
-        $"{s.role}|{s.DisplayName}|{s.dataRootDirectory}|{s.controlAddress}|{s.port}";
+        $"{HomeSyncStatus.Mode}|{s.role}|{s.DisplayName}|{s.dataRootDirectory}|{s.controlAddress}|{s.port}";
 
     public static void Restart()
     {
@@ -57,7 +59,7 @@ public static class HomeSyncService
         _ = HomeSyncPaths.ProjectRoot;
         runningConfig = NetworkConfig(settings);
 
-        if (!settings.UsesNetwork)
+        if (!settings.UsesNetwork || HomeSyncStatus.Mode != HomeWorkMode.Measure)
             return;
 
         if (!HomeExperimentPaths.IsValidRootDirectory(settings.dataRootDirectory, out string error))
@@ -121,11 +123,10 @@ public static class HomeSyncService
 
         // 制御PCからの「点群を撮る」(制御PC自身のキネクトも同じように撮る)
         if (server != null || client != null)
-        {
             HomeRemoteCommands.PollCapture();
-            // 制御PCからの「骨格を作る」(制御PC自身の映像も同じように骨格にする)
-            HomeSkeletonJob.Poll();
-        }
+
+        // 骨格作成の見守り(分析で始めたもの)。同期中は制御PCからの「骨格を作る」も受け付ける
+        HomeSkeletonJob.Poll(server != null || client != null);
 
         // 録画PCが再生していないときに制御PCが記録のシーンを開いたら、シーンマネージャーから再生して後を追う
         if (client != null && !EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode &&

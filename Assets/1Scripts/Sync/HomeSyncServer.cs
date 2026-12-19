@@ -10,6 +10,7 @@ using System.Threading;
 // 制御PCで動かす同期サーバー。録画PC(HomeSyncClient)からの要求に答える。
 //   - セッション(実験の名前・実験対象者)を配る
 //   - このPCのデータの場所の <実験の名前>/Env/ を配る・録画PCが保存した Env を受け取る
+//     (Env のファイルは消さない。上書きするときは前のファイルを <名前>.conflict-<日時> として残す)
 //   - Env が参照している部屋のモデルなどのアセット(Assets/ の下のファイルと .meta)を配る
 // 受け付けはスレッドで行うので、Unity の API は使わない(セッションは SetSession でメインスレッドから渡す)。
 public class HomeSyncServer
@@ -211,22 +212,29 @@ public class HomeSyncServer
                 return File.ReadAllBytes(EnvFile(request));
 
             case HomeSyncProtocol.RequestPutFile:
-                HomeSyncPaths.WriteAllBytesAtomic(EnvFile(request), body);
-                Log($"{request.client} から受け取りました: {request.experiment}/Env/{request.path}");
-                return null;
-
-            case HomeSyncProtocol.RequestDeleteFile:
             {
                 string path = EnvFile(request);
 
-                if (File.Exists(path))
+                // 中身の違うファイルを上書きするときは、前のファイルを <名前>.conflict-<日時> として残す
+                if (File.Exists(path) && !SameBytes(path, body))
                 {
-                    File.Delete(path);
-                    Log($"{request.client} の指示で削除しました: {request.experiment}/Env/{request.path}");
+                    string backup = $"{path}.conflict-{DateTime.Now:yyyyMMdd_HHmmss}";
+                    File.Copy(path, backup, true);
+                    Log($"{request.client} から受け取ったファイルで上書きしました(前のファイルは {Path.GetFileName(backup)} に残しました): {request.experiment}/Env/{request.path}");
+                }
+                else
+                {
+                    Log($"{request.client} から受け取りました: {request.experiment}/Env/{request.path}");
                 }
 
+                HomeSyncPaths.WriteAllBytesAtomic(path, body);
                 return null;
             }
+
+            case HomeSyncProtocol.RequestDeleteFile:
+                // Env のファイルは同期では消さない(古い録画PCからの指示も受け付けない)
+                Log($"{request.client} から削除の指示が来ましたが、Env は消さないので無視しました: {request.experiment}/Env/{request.path}");
+                return null;
 
             case HomeSyncProtocol.RequestAsset:
                 return PackAsset(request.guid, response);
@@ -323,6 +331,22 @@ public class HomeSyncServer
             throw new InvalidOperationException($"Env の外のファイルは扱えません: {request.path}");
 
         return path;
+    }
+
+    private static bool SameBytes(string path, byte[] body)
+    {
+        byte[] existing = File.ReadAllBytes(path);
+
+        if (body == null || existing.Length != body.Length)
+            return false;
+
+        for (int i = 0; i < existing.Length; i++)
+        {
+            if (existing[i] != body[i])
+                return false;
+        }
+
+        return true;
     }
 
     private static bool IsValidName(string name) => HomeExperimentPaths.IsValidFolderName(name, out _);

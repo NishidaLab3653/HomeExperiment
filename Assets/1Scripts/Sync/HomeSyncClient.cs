@@ -14,9 +14,15 @@ using UnityEngine;
 //   3. Env が参照している部屋のモデルなどがこのプロジェクトに無ければ、制御PCから受け取る
 // を行う。スレッドで動くので Unity の API は使わない(アセットの読み込み直しは RefreshRequested を見てメインスレッドで行う)。
 //
-// Env のそろえ方(3者比較): 前回そろえたときの各ファイルのハッシュを UserSettings/HomeExperimentSyncState.json に覚えておき、
-//   制御PCだけが変えた → 受け取る / このPCだけが変えた → 送る(シーン0で保存した自分のキネクトの位置姿勢など) /
-//   両方が変えた → 制御PCの方を使い、このPCのファイルは <名前>.conflict-<日時> として残す。
+// Env のそろえ方: Env を変えるのは基本的に制御PC(位置合わせ・部屋の配置)なので、制御PCの内容を正とする。
+//   ファイルを消すことは、どちらのPCでも決してしない(ドライブをつなぎ変えて Env が見えないときに、消したと取り違えないため)。
+//   - このPCに無い         → 制御PCから受け取る
+//   - 制御PCに無い         → 制御PCへ送る(制御PCの Env を元に戻す)
+//   - 中身が違う           → 制御PCの方を受け取る。このPCのファイルは <名前>.conflict-<日時> として残す
+//     ただし、前回そろえた後にこのPCで書いたファイルで、制御PCの方は前回から変わっていないときだけは送る
+//     (制御PCの「点群を撮る」で、このPCのキネクトの点群を保存したときなど)
+//   前回そろえたときの各ファイルのハッシュと時刻は UserSettings/HomeExperimentSyncState.json に覚えておく。
+//   ドライブをつなぎ変えて古い Env が出てきても、ファイルの更新時刻が前回そろえた時刻より古いので送らない(制御PCの方を受け取る)。
 public class HomeSyncClient
 {
     private const int PollIntervalMs = 2000;
@@ -33,6 +39,8 @@ public class HomeSyncClient
     {
         public string experimentName;
         public List<HomeSyncFileEntry> files = new List<HomeSyncFileEntry>();
+        // 前回そろえ始めた時刻(UTC の Ticks)。0 なら不明(このPCの変更は送らず、制御PCの方を使う)
+        public long syncedAtTicks;
     }
 
     private readonly string clientName;
@@ -204,6 +212,9 @@ public class HomeSyncClient
 
     private int SyncEnv(string experiment, string envDir)
     {
+        // そろえ始めた時刻。これより後にこのPCで書いたファイルは、次の回に「このPCで変えた」と分かる
+        long startedTicks = DateTime.UtcNow.Ticks;
+
         HomeSyncResponse manifest = Request(new HomeSyncRequest { type = HomeSyncProtocol.RequestManifest, experiment = experiment }, null, out _);
         Dictionary<string, string> remote = ToMap(manifest.files);
         Dictionary<string, string> local = ToMap(HomeSyncProtocol.BuildManifest(envDir, hashCache));
@@ -220,7 +231,6 @@ public class HomeSyncClient
         Dictionary<string, string> baseline = ToMap(experimentState.files);
         HashSet<string> paths = new HashSet<string>(remote.Keys);
         paths.UnionWith(local.Keys);
-        paths.UnionWith(baseline.Keys);
 
         int changes = 0;
 
@@ -239,56 +249,52 @@ public class HomeSyncClient
             if (!HomeSyncProtocol.TryResolveInside(envDir, path, out string fullPath))
                 continue;
 
-            if (l == b)
+            if (l == null)
             {
-                // 制御PCだけが変えた → 受け取る(制御PCで消えていれば消す)
-                if (r == null)
-                {
-                    File.Delete(fullPath);
-                    Log($"削除しました(制御PCで削除済み): {experiment}/Env/{path}");
-                }
-                else
-                {
-                    Download(experiment, path, fullPath);
-                }
-
+                // このPCに無い → 受け取る(このPCで消したとは考えない)
+                Download(experiment, path, fullPath);
                 SetBaseline(baseline, path, r);
             }
-            else if (r == b)
+            else if (r == null)
             {
-                // このPCだけが変えた → 送る(このPCで消していれば制御PCでも消す)
-                if (l == null)
-                {
-                    Request(new HomeSyncRequest { type = HomeSyncProtocol.RequestDeleteFile, experiment = experiment, path = path }, null, out _);
-                    Log($"制御PCでも削除しました: {experiment}/Env/{path}");
-                }
-                else
-                {
-                    Request(new HomeSyncRequest { type = HomeSyncProtocol.RequestPutFile, experiment = experiment, path = path }, File.ReadAllBytes(fullPath), out _);
-                    Log($"制御PCへ送りました: {experiment}/Env/{path}");
-                }
+                // 制御PCに無い → 送って元に戻す(制御PCで消したとは考えない)。
+                // ただし Meshes/ は制御PCが部屋を保存し直すたびに作り直すので、無くなった古いメッシュは送らない(このPCにはそのまま残す)
+                if (IsMeshFile(path))
+                    continue;
 
+                Upload(experiment, path, fullPath, "制御PCに無かったので送りました");
                 SetBaseline(baseline, path, l);
+            }
+            else if (r == b && l != b && WrittenSince(fullPath, experimentState.syncedAtTicks))
+            {
+                // 前回そろえた後にこのPCだけが書いた(点群を撮った など) → 送る
+                Upload(experiment, path, fullPath, "制御PCへ送りました");
+                SetBaseline(baseline, path, l);
+            }
+            else if (l == b)
+            {
+                // 制御PCだけが変えた(位置合わせをし直した など) → 受け取る
+                Download(experiment, path, fullPath);
+                SetBaseline(baseline, path, r);
             }
             else
             {
-                // 両方が変えた → 制御PCの方を使い、このPCのファイルは残しておく
-                if (l != null)
-                {
-                    string backup = $"{fullPath}.conflict-{DateTime.Now:yyyyMMdd_HHmmss}";
-                    File.Copy(fullPath, backup, true);
-                    Log($"制御PCとこのPCの両方で変わっていたため、制御PCの方を使います。このPCの分は {Path.GetFileName(backup)} に残しました: {experiment}/Env/{path}");
-                }
-
-                if (r == null)
-                    File.Delete(fullPath);
-                else
-                    Download(experiment, path, fullPath);
-
+                // それ以外は制御PCの方を使う。このPCのファイルは残しておく
+                string backup = $"{fullPath}.conflict-{DateTime.Now:yyyyMMdd_HHmmss}";
+                File.Copy(fullPath, backup, true);
+                Download(experiment, path, fullPath);
+                Log($"制御PCと中身が違ったため、制御PCの方を使います。このPCの分は {Path.GetFileName(backup)} に残しました: {experiment}/Env/{path}");
                 SetBaseline(baseline, path, r);
             }
 
             changes++;
+        }
+
+        // どちらにも無くなったファイルは覚えておく必要がない
+        foreach (string path in new List<string>(baseline.Keys))
+        {
+            if (!paths.Contains(path))
+                baseline.Remove(path);
         }
 
         experimentState.files.Clear();
@@ -296,6 +302,7 @@ public class HomeSyncClient
         foreach (KeyValuePair<string, string> pair in baseline)
             experimentState.files.Add(new HomeSyncFileEntry { path = pair.Key, hash = pair.Value });
 
+        experimentState.syncedAtTicks = startedTicks;
         HomeSyncPaths.WriteJson(HomeSyncPaths.SyncStatePath, state);
 
         if (changes > 0)
@@ -308,6 +315,19 @@ public class HomeSyncClient
         }
 
         return changes;
+    }
+
+    private static bool IsMeshFile(string path) =>
+        path.StartsWith(HomeExperimentPaths.MeshFolderName + "/", StringComparison.OrdinalIgnoreCase);
+
+    // 前回そろえ始めた時刻より後に、このPCで書いたファイルか(時刻が分からないときは false)
+    private static bool WrittenSince(string fullPath, long syncedAtTicks) =>
+        syncedAtTicks > 0 && File.GetLastWriteTimeUtc(fullPath).Ticks > syncedAtTicks;
+
+    private void Upload(string experiment, string path, string fullPath, string message)
+    {
+        Request(new HomeSyncRequest { type = HomeSyncProtocol.RequestPutFile, experiment = experiment, path = path }, File.ReadAllBytes(fullPath), out _);
+        Log($"{message}: {experiment}/Env/{path}");
     }
 
     private void Download(string experiment, string path, string fullPath)

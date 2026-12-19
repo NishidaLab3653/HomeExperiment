@@ -5,7 +5,8 @@ using System.IO;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
-// 制御PCの「骨格を作る」(セッションの skeletonRequestId)を、各PCで1回だけ行う。
+// 骨格を作る。分析の画面で、このPCで選んだ実験対象者について始める(StartHere)。
+// 同期中は、制御PCの「骨格を作る」(セッションの skeletonRequestId)も各PCで1回だけ行う。
 //   - このPCのデータの場所の <実験>/Skeleton/<実験対象者>/Raw~/ にある映像(*.mkv と *_raw_index.json)から、
 //     Tools/BodyTracking/run_body_tracking.py(Body Tracking SDK)で <ID>_skeleton.json を作る
 //   - Python は Unity とは別のプログラムとして動かす(SDK の不具合で落ちても Unity は巻き込まれない)
@@ -97,8 +98,24 @@ public static class HomeSkeletonJob
         }
     }
 
-    // エディタの Update から呼ぶ(プレイ中も)
-    public static void Poll()
+    // このPCで、選んだ実験対象者の骨格を作り始める(分析の画面から)。始められなかったときは理由を返す
+    public static string StartHere(string experiment, string subject, bool overwrite)
+    {
+        JobState job = Load();
+
+        if (job.running)
+            return "骨格を作っている途中です";
+
+        StartJob(job, experiment, subject, overwrite);
+
+        if (job.running)
+            return null;
+
+        return string.IsNullOrEmpty(job.result) ? "このPCにはこの実験対象者の映像(Raw~)がありません" : job.result;
+    }
+
+    // エディタの Update から呼ぶ(プレイ中も)。acceptRequests が false のときは、動いている骨格作成の見守りだけをする
+    public static void Poll(bool acceptRequests)
     {
         double now = Time.realtimeSinceStartupAsDouble;
 
@@ -116,7 +133,7 @@ public static class HomeSkeletonJob
 
         HomeSessionData session = HomeSession.Current;
 
-        if (session.skeletonRequestId <= job.handledRequestId)
+        if (!acceptRequests || session.skeletonRequestId <= job.handledRequestId)
             return;
 
         job.handledRequestId = session.skeletonRequestId;
